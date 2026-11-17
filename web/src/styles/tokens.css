@@ -1,0 +1,114 @@
+/*
+  设计令牌 —— 唯一颜色与尺寸来源（对应 docs/ui/DESIGN.md §1）
+  规则：页面里不出现裸写的 #xxxxxx，也不用 13px/11px 这类一次性间距。
+*/
+:root {
+  /* 中性色阶：背景、表面、边框、文字 */
+  --wms-bg-page: #f5f7fa;
+  --wms-bg-surface: #ffffff;
+  --wms-bg-hover: #f5f7fa;
+  --wms-border-base: #dcdfe6;
+  --wms-border-light: #ebeef5;
+  --wms-text-primary: #303133;
+  --wms-text-regular: #606266;
+  --wms-text-muted: #909399;
+
+  /* 主色：全站只此一个强调色 */
+  --wms-primary: #409eff;
+
+  /* 状态色：只用于表达状态，不做装饰 */
+  --wms-success: #67c23a;
+  --wms-warning: #e6a23c;
+  --wms-danger: #f56c6c;
+  --wms-info: #909399;
+
+  /* 4px 栅格 */
+  --wms-space-1: 4px;
+  --wms-space-2: 8px;
+  --wms-space-3: 12px;
+  --wms-space-4: 16px;
+  --wms-space-6: 24px;
+
+  /* 圆角与阴影：只允许一档 */
+  --wms-radius-sm: 4px;
+  --wms-radius-md: 6px;
+  --wms-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+
+  /* 表格固定行高：让一屏能稳定放下 20 行 */
+  --wms-row-height: 40px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--wms-bg-page);
+  color: var(--wms-text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/*
+  数字等宽：数量列小数点必须对齐，否则会让人以为数据算错了。
+  这条是 WMS 特有约束（DESIGN.md §1.3）。
+*/
+.wms-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 页面通用骨架：标题 + 筛选栏 + 表格 + 分页 */
+.wms-page {
+  padding: var(--wms-space-4);
+}
+
+.wms-page__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--wms-space-3);
+}
+
+.wms-page__title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+}
+
+.wms-panel {
+  background: var(--wms-bg-surface);
+  border-radius: var(--wms-radius-md);
+  box-shadow: var(--wms-shadow);
+  padding: var(--wms-space-4);
+}
+
+/* 筛选栏永远一行，换行说明字段太多，该精简 */
+.wms-filter {
+  display: flex;
+  gap: var(--wms-space-2);
+  flex-wrap: nowrap;
+  margin-bottom: var(--wms-space-3);
+}
+
+.wms-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--wms-space-3);
+}
+
+/* 表格行高固定，去掉斑马纹（DESIGN.md §3） */
+.wms-table :deep(.el-table__row) > td {
+  height: var(--wms-row-height);
+  padding: 0 var(--wms-space-2);
+}

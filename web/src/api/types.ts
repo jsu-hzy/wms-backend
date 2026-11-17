@@ -1,0 +1,51 @@
+/** 与后端 Contracts 一一对应的类型。字段名必须与 JSON 一致（camelCase）。 */
+
+export interface LoginResponse {
+  token: string;
+  expiresAt: string;
+  userName: string;
+  displayName: string;
+  permissions: string[];
+}
+
+export interface CurrentUserResponse {
+  userName: string;
+  displayName: string;
+  permissions: string[];
+}
+
+export interface MaterialListItem {
+  id: number;
+  materialCode: string;
+  materialName: string;
+  baseUnitCode: string;
+  isBatchManaged: boolean;
+  isShelfLifeManaged: boolean;
+  isInspectionExempt: boolean;
+  isActive: boolean;
+}
+
+export interface WarehouseDto {
+  id: number;
+  warehouseCode: string;
+  warehouseName: string;
+  isVirtual: boolean;
+  isActive: boolean;
+}
+
+export interface PartnerDto {
+  id: number;
+  partnerCode: string;
+  partnerName: string;
+  partnerType: number;
+  contactPerson: string | null;
+  contactPhone: string | null;
+  isActive: boolean;
+}
+
+/** 伙伴类型：1 供应商 2 客户 3 两者 */
+export const PARTNER_TYPE_LABEL: Record<number, string> = {
+  1: '供应商',
+  2: '客户',
+  3: '供应商/客户'
+};
