@@ -120,6 +120,36 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests
 
 ---
 
+## 三半、数据库（已建好，41 张表）
+
+数据库 `WmsDb` 已在本机 SQL Server 建好并通过验证。**正常情况下你不用重建**。
+
+需要重建时（比如改坏了），按顺序执行 `docs/sql/` 下的 6 个脚本：
+
+```powershell
+# 01 会删库重建，仅限开发环境！生产环境必须走增量迁移脚本
+$dir = 'E:\04-Projects\WmsBackend\docs\sql'
+foreach ($f in @('01-master.sql','02-inventory.sql','03-inbound.sql','04-outbound.sql','05-stocktaking.sql','06-seed.sql')) {
+    Write-Host "执行 $f ..."
+    sqlcmd -S . -E -f 65001 -b -i (Join-Path $dir $f)
+}
+```
+
+> 本机 `sqlcmd` 缺 `sqlcmd.rll`，上面命令可能报「Failed to load resource file」。
+> 那就改用 PowerShell + `System.Data.SqlClient` 按 `GO` 分割逐批执行，
+> 具体写法见 `docs/04-数据库设计.md` §8。
+
+验证是否成功：
+
+```sql
+USE WmsDb;
+SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID('dbo');   -- 应为 41
+```
+
+设计说明（表清单、ER 图、索引、容量规划）见 `docs/04-数据库设计.md`。
+
+---
+
 ## 四、目录结构
 
 ```
@@ -154,8 +184,9 @@ WmsBackend/
 | 状态 | 内容 |
 |---|---|
 | ✅ 已完成 | 解决方案与分层骨架、统一编译配置、领域层三个核心类（数量值对象/库存余额/拣货任务状态机）、19 个单元测试、全局异常处理、健康检查、状态机演示端点 |
-| ⬜ 下一步（S2） | 数据库设计：ER 图 + 建表脚本 + 索引 + EF Core 迁移 |
-| ⬜ S3 | 主数据 + 认证授权（JWT + RBAC） |
+| ✅ 数据库结构 | **41 张表已建并实测通过**（`docs/sql/`），设计说明见 `docs/04-数据库设计.md` |
+| ⬜ 下一步（S2 剩余） | EF Core 实体映射 + 迁移 + 库存对账 Job |
+| ⬜ S3 | 主数据 CRUD + 认证授权（JWT + RBAC） |
 | ⬜ S4 | 入库域（收货 → 质检 → 上架） |
 | ⬜ S5 | 库存域 + 出库域（并发扣减是重点） |
 | ⬜ S6 | 盘点域 + 报表域 |

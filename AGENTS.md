@@ -23,7 +23,7 @@
 
 | 项 | 值 | 注意 |
 |---|---|---|
-| .NET SDK | `10.0.404`，位于 `D:\01-DevEnv\dotnet10` | 已加入用户 PATH 最前 |
+| .NET SDK | `10.0.404`，位于 `D:\01-DevEnv\dotnet10` | 用户 PATH 首位已加，但**对 `dotnet` 命令不生效**（原因见下方规则 2），必须写完整路径 |
 | 解决方案文件 | **`Wms.slnx`**（.NET 10 新格式） | 写 `.sln` 会报"找不到解决方案" |
 | 数据库 | SQL Server 2022 Developer，默认实例 `MSSQLSERVER` | 已运行，Windows 身份验证 |
 | Redis | 已安装并运行 | 阶段五才用 |
@@ -31,8 +31,11 @@
 **三条硬性环境规则**：
 
 1. **不要设 `DOTNET_ROOT`** —— 设了会让 C 盘那些 net8/net9 老项目找不到运行时。
-2. 如果 `dotnet` 命令报"找不到 SDK 10.0.404"，说明当前 shell 没读到新 PATH。
-   临时用完整路径 `D:\01-DevEnv\dotnet10\dotnet.exe`，不要为此改 `global.json` 或降 `TargetFramework`。
+2. **裸写 `dotnet` 解析到的是 9.0.302，不是 10.0.404**（2026-11-17 实测，非配置失误）：
+   机器级 PATH 里有 `C:\Program Files\dotnet\`，Windows 拼进程 PATH 时机器级整体排在用户级之前，
+   于是用户 PATH 首位的 `D:\01-DevEnv\dotnet10` 被它盖住。而 `global.json` 锁死 `10.0.404`，
+   所以走 PATH 必然报"找不到 SDK 10.0.404"。
+   因此：**一律用完整路径** `D:\01-DevEnv\dotnet10\dotnet.exe`，不要为此改 `global.json`、降 `TargetFramework` 或设 `DOTNET_ROOT`。
 3. **不要用 `dotnet add reference`** —— SDK 10.0.404 上会报 `codestyle targets` 路径错误。
    加引用请**手写 csproj** 的 `<ProjectReference>`。
 
@@ -168,36 +171,52 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | `Wms.Domain/Outbound` | `PickTask`（状态机）、`PickTaskStatus`、`PickTaskSubmittedEvent` |
 | `Wms.Contracts` | `PickTaskFlowRequest/Response` |
 | `Wms.Api` | `Program.cs`、`GlobalExceptionHandler`（422/500 分流）、`DemoEndpoints` |
-| 测试 | 19 个，全绿 |
+| 测试 | `Wms.Domain.Tests` 19 个，全绿 |
+| **数据库** | **41 张表已建并实测通过**，脚本 `docs/sql/01~06`，设计说明 `docs/04-数据库设计.md` |
+
+**健康基线（2026-11-17 复验，交接时对照）**
+
+```powershell
+D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 19 / 失败 0 / 跳过 0
+```
 
 ### 空着的（有意为之）
 
-- `Wms.Application`：用例编排要等表结构定下来
-- `Wms.Infrastructure`：没有实体映射就没有 DbContext
+- `Wms.Application`：用例编排要等 DbContext 落地
+- `Wms.Infrastructure`：**表已建好，EF Core 映射还没写**（S2 剩余部分）
 - 审计字段（CreatedAt/UpdatedAt）：要和 EF Core 拦截器一起做
+- `Wms.Api.Tests`：只有 csproj，一个测试都没有（集成测试等 S3 有接口后再写）；跑 `test Wms.slnx` 会提示"没有可用测试"，属正常，不是故障
 
 ---
 
-## 8. 下一步任务（S2 数据库设计）
+## 8. 下一步任务（S2 剩余：EF Core 映射）
 
-按顺序做，**不要跳步**：
+**表结构已完成**（41 张表，见 `docs/04-数据库设计.md` 与 `docs/sql/`），
+接下来把这些表映射到 C#：
 
-1. **ER 图**：主数据（物料/仓库/库区/货位/单位/员工）、入库、库存、出库、盘点
-2. **建表脚本**：`docs/sql/01-schema.sql`，字段类型/约束/注释齐全
-3. **索引设计**：至少覆盖
-   - 库存查询：`(MaterialCode, WarehouseCode, LocationCode, Status)` 覆盖索引
-   - 库存流水：`(OccurredAt)` 分区友好 + `(SourceType, SourceNo)` 反查
-   - 任务单：`(ZoneCode, Status)`（PDA 按库区查询）
-4. **EF Core 配置**：每个域一个 `DbContext`（不要一个大 DbContext），
-   `IEntityTypeConfiguration<T>` 单独文件，`RowVersion` 用 `IsRowVersion()`
-5. **迁移**：`dotnet ef migrations add`，并生成幂等脚本 `--idempotent`
-6. **容量规划**：库存流水表按年 1 亿行预估，给出分区/归档方案
+1. **实体类**：`Wms.Domain` 里按域补实体（`InventoryBalance`、`PickTask` 已有）
+2. **DbContext 按域拆**：`MasterDataDbContext` / `InboundDbContext` / `InventoryDbContext` / `OutboundDbContext`
+   —— **不要**建一个含 41 张表的大 DbContext
+3. **实体配置**：每个实体一个 `IEntityTypeConfiguration<T>` 文件；
+   `RowVersion` 用 `.IsRowVersion()`；数量列用 `.HasPrecision(18, 4)`
+4. **迁移**：`dotnet ef migrations add InitialCreate`，
+   并验证 `dotnet ef migrations script --idempotent` 能生成可执行脚本
+5. **对账 Job**：`SUM(流水) == 余额` 的日检任务（库存可信度的最后一道保险）
 
-### S2 的关键决策点（做之前先问作者）
+### 已定决策（不要再问，也不要改）
 
-- 主键用 `bigint` 自增（已定）还是 `Guid`
-- 库存流水是否按月分区（**建议分区**，否则第 18 个月查询开始明显变慢）
-- 单号生成用 `SEQUENCE`（**建议**）还是取号表
+| 项 | 结论 |
+|---|---|
+| 主键 | `bigint IDENTITY`，C# 对应 `long` |
+| 流水表分区 | **先不分**，但聚集索引已按 `(OccurredAt, Id)` 建好，将来加分区不用重建表 |
+| 单号生成 | `NumberingRule` 表 + `UPDATE ... OUTPUT` 原子取号（不用 SEQUENCE，不用 Redis） |
+| 库存粒度 | 必须挂 `LabelId`，不允许"无标签库存" |
+
+### 数据库执行注意
+
+本机 `sqlcmd` 缺 `sqlcmd.rll`，**不可用**。用 PowerShell + `System.Data.SqlClient`
+按 `GO` 分割逐批执行（已实测可行，见 `docs/04` §8）。
 
 ---
 
