@@ -170,6 +170,9 @@ public static class PersistenceServiceCollectionExtensions
         // 出库专用的库存写入口
         services.AddScoped<IOutboundStockWriter, OutboundStockWriter>();
 
+        // 盘点专用的库存写入口（第三个 Writer，语义与收发货完全不同）
+        services.AddScoped<IStocktakeStockWriter, StocktakeStockWriter>();
+
         return services;
     }
 

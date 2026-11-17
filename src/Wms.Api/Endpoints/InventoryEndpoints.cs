@@ -29,6 +29,16 @@ public static class InventoryEndpoints
             })
             .WithSummary("库存对账：SUM(流水) 与余额比对，返回不一致明细");
 
+        group.MapPost("/stocktake/post", async (
+                StocktakePostRequest request,
+                IStocktakeStockWriter writer,
+                CancellationToken cancellationToken) =>
+            {
+                var result = await writer.PostAsync(request, cancellationToken);
+                return Results.Ok(result);
+            })
+            .WithSummary("盘点过账：以实盘数为准调平余额，写盘盈/盘亏流水（整单一个事务，同单不可重复过账）");
+
         return app;
     }
 }
