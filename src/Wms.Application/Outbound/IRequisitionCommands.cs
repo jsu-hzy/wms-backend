@@ -24,4 +24,7 @@ public interface IRequisitionCommands
     /// 已开始拣货的行不允许释放（货已经动了，只能走退货）。
     /// </summary>
     Task ReleaseAsync(long id, CancellationToken cancellationToken);
+
+    /// <summary>发货：把已拣出的货转入在途虚仓（同单不可重复发货）。</summary>
+    Task ShipAsync(long id, CancellationToken cancellationToken);
 }

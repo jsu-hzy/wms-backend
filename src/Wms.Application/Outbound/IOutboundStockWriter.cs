@@ -49,7 +49,27 @@ public interface IOutboundStockWriter
     /// 把超卖的口子重新打开（<c>InventoryBalance.IssueOut</c> 里也有同样的校验，两层防线）。
     /// </summary>
     Task<IssueOutResult> IssueOutAsync(IssueOutRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 发货转在途：把已拣出的货登记到在途虚拟仓。
+    ///
+    /// 为什么不是"直接扣掉"？因为货确实还在公司资产里，只是不在任何实体货架上。
+    /// 扣掉会让账实不符；挂到在途仓才能回答"这批货现在在哪"。
+    /// 接收方确认后，再从在途仓转到对方库存（M7 之后的内容）。
+    /// </summary>
+    /// <param name="sourceNo">来源单号（要料单号）。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    Task<ShipToTransitResult> ShipToTransitAsync(string sourceNo, CancellationToken cancellationToken);
 }
+
+/// <summary>发货转在途结果。</summary>
+/// <param name="SourceNo">来源单号。</param>
+/// <param name="TransferredQuantity">转入在途的数量合计。</param>
+/// <param name="AffectedLabels">涉及的标签数。</param>
+public sealed record ShipToTransitResult(
+    string SourceNo,
+    decimal TransferredQuantity,
+    int AffectedLabels);
 
 /// <summary>拣货出库请求。</summary>
 /// <param name="MaterialId">物料。</param>

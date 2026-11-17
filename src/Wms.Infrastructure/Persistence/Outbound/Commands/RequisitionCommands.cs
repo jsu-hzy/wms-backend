@@ -167,6 +167,16 @@ internal sealed class RequisitionCommands(
         await _db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task ShipAsync(long id, CancellationToken cancellationToken)
+    {
+        var order = await _db.RequisitionOrders
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
+            ?? throw new DomainException($"要料单 {id} 不存在。");
+
+        // 发货只动库存（转入在途仓），单据状态推进留给后续的"接收确认"环节
+        await _stockWriter.ShipToTransitAsync(order.RequisitionNo, cancellationToken);
+    }
+
     public async Task<RequisitionDto?> GetAsync(long id, CancellationToken cancellationToken)
     {
         var order = await _db.RequisitionOrders

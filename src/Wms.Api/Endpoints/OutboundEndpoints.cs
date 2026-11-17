@@ -32,6 +32,16 @@ public static class OutboundEndpoints
             })
             .WithSummary("释放占用：撤销分配，单据回到新建（已拣货的行不允许）");
 
+        group.MapPost("/requisitions/{id:long}/ship", async (
+                long id,
+                IRequisitionCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.ShipAsync(id, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("发货：把已拣出的货转入在途虚仓");
+
         group.MapGet("/requisitions/{id:long}", async (
                 long id,
                 IRequisitionCommands commands,

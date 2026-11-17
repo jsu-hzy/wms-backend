@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Wms.Application.Outbound;
 using Wms.Domain.Common;
 using Wms.Domain.Inventory;
+using Wms.Domain.MasterData;
+using Wms.Infrastructure.Persistence.MasterData;
 
 namespace Wms.Infrastructure.Persistence.Inventory;
 
@@ -15,7 +17,9 @@ namespace Wms.Infrastructure.Persistence.Inventory;
 /// 第三行分不到货时，前两行已经 commit，库存被占着而单据没成立，只能人工释放。
 /// 批量把多行放进同一事务，全成功或全回滚。
 /// </summary>
-internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOutboundStockWriter
+internal sealed class OutboundStockWriter(
+    InventoryDbContext inventoryDb,
+    MasterDataDbContext masterDataDb) : IOutboundStockWriter
 {
     public async Task<AllocateResult> AllocateAsync(AllocateRequest request, CancellationToken cancellationToken)
     {
@@ -228,6 +232,133 @@ internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOut
             return new IssueOutResult(request.MaterialId, request.Quantity, affected);
         });
     }
+
+    public async Task<ShipToTransitResult> ShipToTransitAsync(string sourceNo, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sourceNo))
+        {
+            throw new DomainException("发货必须指定来源单号。");
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            // 幂等保护：同一张单只允许转一次在途，重复发货是最常见的现场误操作
+            var alreadyShipped = await inventoryDb.Transactions
+                .AnyAsync(x => x.SourceNo == sourceNo && x.MoveType == StockMoveType.ShipToTransit, cancellationToken);
+
+            if (alreadyShipped)
+            {
+                throw new DomainException($"单据 {sourceNo} 已转在途，不能重复发货。");
+            }
+
+            // 按拣货流水汇总：负数增量取反即为实际拣出的数量，一个标签一组
+            var picks = await inventoryDb.Transactions
+                .Where(x => x.SourceNo == sourceNo && x.MoveType == StockMoveType.PickOut)
+                .Select(x => new { x.LabelId, x.MaterialId, x.BatchNo, x.QuantityDelta })
+                .ToListAsync(cancellationToken);
+
+            if (picks.Count == 0)
+            {
+                throw new DomainException($"单据 {sourceNo} 没有拣货出库记录，无法发货。");
+            }
+
+            var transit = await ResolveTransitSlotAsync(cancellationToken);
+
+            var total = 0m;
+            var labels = 0;
+
+            foreach (var group in picks.GroupBy(x => x.LabelId))
+            {
+                var quantity = -group.Sum(x => x.QuantityDelta);
+
+                if (quantity <= 0m)
+                {
+                    continue;
+                }
+
+                var materialId = group.First().MaterialId;
+                var batchNo = group.First().BatchNo;
+
+                // 同一标签在在途仓只有一条余额（唯一约束兜底）
+                var balance = await inventoryDb.Balances
+                    .FirstOrDefaultAsync(
+                        x => x.LabelId == group.Key
+                             && x.LocationId == transit.LocationId
+                             && x.Status == InventoryStatus.InTransit,
+                        cancellationToken);
+
+                if (balance is null)
+                {
+                    balance = InventoryBalance.Create(
+                        group.Key,
+                        materialId,
+                        transit.WarehouseId,
+                        transit.ZoneId,
+                        transit.LocationId,
+                        batchNo,
+                        InventoryStatus.InTransit);
+
+                    inventoryDb.Balances.Add(balance);
+                }
+
+                var before = balance.OnHand.Value;
+                balance.Increase(Quantity.Of(quantity));
+
+                inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                    labelId: group.Key,
+                    materialId: materialId,
+                    warehouseId: transit.WarehouseId,
+                    zoneId: transit.ZoneId,
+                    locationId: transit.LocationId,
+                    moveType: StockMoveType.ShipToTransit,
+                    quantityDelta: quantity,
+                    beforeOnHand: before,
+                    sourceType: 2,
+                    sourceNo: sourceNo,
+                    balanceId: balance.Id == 0 ? null : balance.Id,
+                    batchNo: batchNo));
+
+                total += quantity;
+                labels++;
+            }
+
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return new ShipToTransitResult(sourceNo, total, labels);
+        });
+    }
+
+    /// <summary>
+    /// 解析在途虚仓的库位：仓库 IsVirtual=1、库区类型为「在途」、货位启用。
+    /// 找不到就报错而不是退化成随便一个仓库 —— 记错位置比失败更难查。
+    /// </summary>
+    private async Task<TransitSlot> ResolveTransitSlotAsync(CancellationToken cancellationToken)
+    {
+        var row = await (
+                from warehouse in masterDataDb.Warehouses.AsNoTracking()
+                join zone in masterDataDb.Zones.AsNoTracking() on warehouse.Id equals zone.WarehouseId
+                join location in masterDataDb.Locations.AsNoTracking() on zone.Id equals location.ZoneId
+                where warehouse.IsVirtual
+                      && warehouse.IsActive
+                      && zone.ZoneType == ZoneType.Transit
+                      && zone.IsActive
+                      && location.IsActive
+                orderby warehouse.Id, location.PickSequence, location.Id
+                select new { LocationId = location.Id, zone.WarehouseId, zone.Id })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return row is null
+            ? throw new DomainException("没有配置在途虚仓（Warehouse.IsVirtual=1 且存在类型为「在途」的库区与货位），无法发货。")
+            : new TransitSlot(row.LocationId, row.WarehouseId, row.Id);
+    }
+
+    /// <summary>在途仓的库位坐标。各域各自定义小记录，避免跨类共享内部类型。</summary>
+    private sealed record TransitSlot(long LocationId, long WarehouseId, long ZoneId);
 
     /// <summary>
     /// 单行分配的核心逻辑：不自己开事务、不 SaveChanges —— 由调用方决定事务边界。
