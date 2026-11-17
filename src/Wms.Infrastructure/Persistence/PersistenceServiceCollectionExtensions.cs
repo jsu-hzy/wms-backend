@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wms.Application.Identity;
 using Wms.Application.Inbound;
+using Wms.Application.Inventory;
 using Wms.Application.MasterData;
 using Wms.Infrastructure.Identity;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
@@ -156,6 +157,9 @@ public static class PersistenceServiceCollectionExtensions
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
         });
+
+        // 入库专用的库存写入口：入库域只认这个接口，拿不到 InventoryDbContext
+        services.AddScoped<IInboundStockWriter, InboundStockWriter>();
 
         return services;
     }

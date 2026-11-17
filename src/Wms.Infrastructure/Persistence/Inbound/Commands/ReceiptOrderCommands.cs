@@ -1,7 +1,9 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Wms.Application.Inbound;
+using Wms.Application.Inventory;
 using Wms.Contracts.Inbound;
+using Wms.Contracts.Inventory;
 using Wms.Domain.Common;
 using Wms.Domain.Inbound;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
@@ -17,11 +19,13 @@ namespace Wms.Infrastructure.Persistence.Inbound.Commands;
 /// </summary>
 internal sealed class ReceiptOrderCommands(
     InboundDbContext db,
+    IInboundStockWriter stockWriter,
     IValidator<CreateReceiptOrderRequest> createValidator,
     IValidator<ReceiveLineRequest> receiveValidator,
     IValidator<SubmitInspectionRequest> inspectionValidator) : IReceiptOrderCommands
 {
     private readonly InboundDbContext _db = db;
+    private readonly IInboundStockWriter _stockWriter = stockWriter;
 
     public async Task<long> CreateAsync(CreateReceiptOrderRequest request, CancellationToken cancellationToken)
     {
@@ -71,6 +75,31 @@ internal sealed class ReceiptOrderCommands(
             request.BatchNo,
             request.ProductionDate,
             request.ExpiryDate);
+
+        // 先让库存域记账，再保存单据：
+        // 库存记账有自己的事务（标签 + 余额 + 流水三者原子）；
+        // 如果反过来先存单据、记账失败，就会出现"单据说收了、库存里没有"的静默不一致。
+        // 当前顺序下最坏情况是"库存有了、单据没存"，重试会命中"标签已存在"而显式报错，
+        // 属于可见故障而不是数据污染。
+        // TODO(M5)：两个上下文共用同一连接串，后续改成共享 DbTransaction，彻底消除这个窗口。
+        if (request.ReceivedQuantity > 0m)
+        {
+            await _stockWriter.ReceiveInAsync(
+                new ReceiveInRequest(
+                    LabelCode: $"{order.ReceiptNo}-{request.LineNumber}",
+                    MaterialId: order.GetLine(request.LineNumber).MaterialId,
+                    UnitCode: order.GetLine(request.LineNumber).UnitCode,
+                    Quantity: request.ReceivedQuantity,
+                    WarehouseId: order.WarehouseId,
+                    BatchNo: request.BatchNo,
+                    ProductionDate: request.ProductionDate,
+                    ExpiryDate: request.ExpiryDate,
+                    SupplierId: order.SupplierId,
+                    SourceType: (byte)order.SourceType,
+                    SourceNo: order.ReceiptNo,
+                    SourceLineNo: request.LineNumber),
+                cancellationToken);
+        }
 
         await _db.SaveChangesAsync(cancellationToken);
     }
