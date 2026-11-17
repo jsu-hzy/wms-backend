@@ -44,7 +44,7 @@ public static class DemoEndpoints
                 taskNo: "PICK-DEMO-0001",
                 requisitionNo: "REQ-DEMO-0001",
                 materialCode: "MAT-DEMO",
-                zoneCode: "ZONE-A",
+                zoneId: 1,
                 requiredQty: Quantity.Of(request.RequiredQty),
                 allocatedQty: Quantity.Of(request.RequiredQty));
         }

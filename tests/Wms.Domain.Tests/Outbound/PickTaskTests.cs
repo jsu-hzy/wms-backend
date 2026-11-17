@@ -15,7 +15,7 @@ public sealed class PickTaskTests
         taskNo: "PICK20261117000001",
         requisitionNo: "REQ20261117000001",
         materialCode: "MAT-001",
-        zoneCode: "ZONE-A",
+        zoneId: 1,
         requiredQty: Quantity.Of(10m),
         allocatedQty: Quantity.Of(10m));
 
@@ -138,7 +138,7 @@ public sealed class PickTaskTests
             taskNo: "PICK-002",
             requisitionNo: "REQ-002",
             materialCode: "MAT-002",
-            zoneCode: "ZONE-A",
+            zoneId: 1,
             requiredQty: Quantity.Of(5m),
             allocatedQty: Quantity.Of(8m)));
 

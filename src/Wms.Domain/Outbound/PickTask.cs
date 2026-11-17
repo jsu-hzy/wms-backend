@@ -35,14 +35,14 @@ public sealed class PickTask : AggregateRoot
         string taskNo,
         string requisitionNo,
         string materialCode,
-        string zoneCode,
+        long zoneId,
         Quantity requiredQty,
         Quantity allocatedQty)
     {
         TaskNo = taskNo;
         RequisitionNo = requisitionNo;
         MaterialCode = materialCode;
-        ZoneCode = zoneCode;
+        ZoneId = zoneId;
         RequiredQty = requiredQty;
         AllocatedQty = allocatedQty;
         PickedQty = Quantity.Zero;
@@ -56,8 +56,12 @@ public sealed class PickTask : AggregateRoot
 
     public string MaterialCode { get; private set; } = string.Empty;
 
-    /// <summary>负责库区。任务单按物料所在库区分配给对应人员。</summary>
-    public string ZoneCode { get; private set; } = string.Empty;
+    /// <summary>
+    /// 负责库区 Id。任务单按物料所在库区分配给对应人员；
+    /// 它同时是 PDA 数据权限的过滤条件 —— 操作员只能看到自己绑定库区的任务。
+    /// 用 Id 而不是编码，是为了和数据库外键一致（见 docs/sql/04-outbound.sql）。
+    /// </summary>
+    public long ZoneId { get; private set; }
 
     /// <summary>需求数量（要料单上的数量）。</summary>
     public Quantity RequiredQty { get; private set; }
@@ -84,14 +88,18 @@ public sealed class PickTask : AggregateRoot
         string taskNo,
         string requisitionNo,
         string materialCode,
-        string zoneCode,
+        long zoneId,
         Quantity requiredQty,
         Quantity allocatedQty)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskNo);
         ArgumentException.ThrowIfNullOrWhiteSpace(requisitionNo);
         ArgumentException.ThrowIfNullOrWhiteSpace(materialCode);
-        ArgumentException.ThrowIfNullOrWhiteSpace(zoneCode);
+
+        if (zoneId <= 0)
+        {
+            throw new DomainException("任务单必须指定负责库区。");
+        }
 
         if (requiredQty.IsZero)
         {
@@ -105,7 +113,7 @@ public sealed class PickTask : AggregateRoot
                 $"预留数量不能超过需求数量。需求 {requiredQty}，预留 {allocatedQty}。");
         }
 
-        return new PickTask(taskNo, requisitionNo, materialCode, zoneCode, requiredQty, allocatedQty);
+        return new PickTask(taskNo, requisitionNo, materialCode, zoneId, requiredQty, allocatedQty);
     }
 
     /// <summary>
