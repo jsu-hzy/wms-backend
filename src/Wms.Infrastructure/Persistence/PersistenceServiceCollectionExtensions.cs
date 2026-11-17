@@ -5,6 +5,7 @@ using Wms.Application.Identity;
 using Wms.Application.MasterData;
 using Wms.Infrastructure.Identity;
 using Wms.Infrastructure.Persistence.Identity;
+using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Interceptors;
 using Wms.Infrastructure.Persistence.MasterData;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
@@ -101,6 +102,29 @@ public static class PersistenceServiceCollectionExtensions
 
         // 登录用例依赖 IdentityDbContext（Scoped），所以自己也必须是 Scoped
         services.AddScoped<IAuthService, AuthService>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// 注册入库域持久化。
+    /// </summary>
+    public static IServiceCollection AddInboundPersistence(
+        this IServiceCollection services,
+        string connectionString)
+    {
+        services.TryAddScoped<AuditSaveChangesInterceptor>();
+
+        services.AddDbContext<InboundDbContext>((serviceProvider, options) =>
+        {
+            options.UseSqlServer(connectionString, sql =>
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory_Inbound");
+                sql.EnableRetryOnFailure(maxRetryCount: 3);
+            });
+
+            options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+        });
 
         return services;
     }
