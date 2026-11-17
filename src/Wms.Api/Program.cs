@@ -7,7 +7,9 @@ using Wms.Api.Endpoints;
 using Wms.Api.Middleware;
 using Wms.Api.Security;
 using Wms.Application.Identity;
+using Wms.Application.Inbound.Validators;
 using Wms.Application.MasterData.Validators;
+using Wms.Contracts.Inbound;
 using Wms.Contracts.MasterData;
 using Wms.Infrastructure.Persistence;
 
@@ -98,6 +100,10 @@ builder.Services.AddScoped<IValidator<SetEmployeeZonesRequest>, SetEmployeeZones
 builder.Services.AddScoped<IValidator<CreateUnitConversionRequest>, CreateUnitConversionRequestValidator>();
 builder.Services.AddScoped<IValidator<UpdateUnitConversionRequest>, UpdateUnitConversionRequestValidator>();
 
+builder.Services.AddScoped<IValidator<CreateReceiptOrderRequest>, CreateReceiptOrderRequestValidator>();
+builder.Services.AddScoped<IValidator<ReceiveLineRequest>, ReceiveLineRequestValidator>();
+builder.Services.AddScoped<IValidator<SubmitInspectionRequest>, SubmitInspectionRequestValidator>();
+
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     // 缩进输出：演示和调试时一眼看清结构，生产环境可以关掉
@@ -171,7 +177,28 @@ app.UseWhen(
         await next();
     }));
 
+// 入库写操作统一要求 inbound.receive 权限点（收货、质检都由收货岗位承担）
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/inbound")
+               && !HttpMethods.IsGet(context.Request.Method)
+               && !HttpMethods.IsHead(context.Request.Method),
+    branch => branch.Use(async (context, next) =>
+    {
+        var granted = context.User.FindAll(PermissionEndpointExtensions.PermissionClaimType)
+            .Any(claim => claim.Value == "inbound.receive");
+
+        if (!granted)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        await next();
+    }));
+
 app.MapAuthEndpoints();
+
+app.MapInboundEndpoints();
 
 app.MapMasterDataEndpoints();
 

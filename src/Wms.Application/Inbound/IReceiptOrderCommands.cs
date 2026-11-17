@@ -1,0 +1,39 @@
+using Wms.Contracts.Inbound;
+
+namespace Wms.Application.Inbound;
+
+/// <summary>
+/// 收货单写用例。
+///
+/// 注意这里**没有** putaway（上架）方法：
+/// 上架要真正改库存，而改库存必须经库存域的 <c>IInboundStockWriter</c>。
+/// 那个接口和实现属于 M5，硬在这里塞一个半成品只会留下"点了上架但库存没动"的坑。
+/// 所以在 M5 落地前，上架入口先不暴露 —— 少一个能点坏数据的按钮。
+/// </summary>
+public interface IReceiptOrderCommands
+{
+    /// <summary>新建收货单（含明细），返回 Id。</summary>
+    Task<long> CreateAsync(CreateReceiptOrderRequest request, CancellationToken cancellationToken);
+
+    /// <summary>点收某一行；全部行收完时单据自动转为「已收货」。</summary>
+    Task ReceiveLineAsync(long id, ReceiveLineRequest request, CancellationToken cancellationToken);
+
+    /// <summary>开始质检（已收 → 质检中）。</summary>
+    Task StartInspectionAsync(long id, int lineNumber, CancellationToken cancellationToken);
+
+    /// <summary>提交质检结果（质检中 → 合格 / 不合格）。</summary>
+    Task SubmitInspectionAsync(long id, SubmitInspectionRequest request, CancellationToken cancellationToken);
+
+    /// <summary>取消单据。只有「待收货」状态允许。</summary>
+    Task CancelAsync(long id, CancellationToken cancellationToken);
+}
+
+/// <summary>收货单查询。</summary>
+public interface IReceiptOrderQueries
+{
+    /// <summary>按 Id 取详情（含明细行），不存在返回 null。</summary>
+    Task<ReceiptOrderDto?> GetAsync(long id, CancellationToken cancellationToken);
+
+    /// <summary>列表，按状态筛选。</summary>
+    Task<IReadOnlyList<ReceiptOrderDto>> ListAsync(byte? status, int take, CancellationToken cancellationToken);
+}

@@ -175,6 +175,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | **数据库** | **41 张表已建并实测通过**，脚本 `docs/sql/01~06`，设计说明 `docs/04-数据库设计.md` |
 | **M1 基础设施 + 主数据映射** | 主数据域 9 张表：实体 + 每表一个 `IEntityTypeConfiguration` + `MasterDataDbContext` + 审计拦截器 + `Quantity` 值转换；`/health/db` 在真实库上读通（units 4 / materials 3 / warehouses 2 / zones 5 / locations 6） |
 | **M2 主数据域（读 + 写，已完成）** | 9 张表全覆盖：Unit / Material / **UnitConversion** / Warehouse / Zone / Location / Partner / Employee / EmployeeZone。读：7 组 DTO + 6 个查询接口 + EF 实现 + 8 个 GET 端点；写：领域工厂 + `Update/Activate/Deactivate` + 11 个 FluentValidation 校验器 + 5 个命令实现 + 17 个 POST/PUT/PATCH/DELETE 端点；`ValidationFailedException` → 422 带字段级 errors；测试 19 → **55** 个 |
+| **M4 入库域（收货链路已通）** | `ReceiptOrder` 聚合 + `ReceiptOrderLine` 三段状态机；`InboundDbContext`（收单/行两表映射，无库存 DbSet）；`IReceiptOrderCommands/Queries` + 7 个端点（建单/列表/详情/点收/开检/质检/取消）；测试 61 → **73**。**上架未开放**：改库存必须经 M5 的 `IInboundStockWriter` |
 | **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
 | **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
@@ -221,14 +222,133 @@ EF 迁移只作模型快照，**永不 `database update`**；建库与改表仍�
 | 审计字段一律交给 `AuditSaveChangesInterceptor` | 41 张表上百个写入点，靠人记得填，漏掉的那处就是出事的那处 |
 | 不实现 `IAuditable` 的表（如 `EmployeeZone`），列要 `.HasDefaultValueSql("SYSDATETIME()")` | 否则 EF 会插入 `0001-01-01` 覆盖数据库默认值 |
 
-### 待作者决策（M2 开工前确认）
+### M5 库存域硬约束（做到 M5 前必读；M4 落账同样受约束）
 
-**EF 迁移怎么处理？** 数据库是脚本建的，41 张表已在。此时 `migrations add InitialCreate`
-会生成整套 `CREATE TABLE`，直接在现有库上 `database update` 必然失败。两条路：
+库存是整个系统唯一「错了没法靠重算弥补」的地方：账实不符时，你无法判断是哪个模块写错的。
+以下十条是硬约束，**违反任何一条都要先停下来问作者**。
 
-- (a) 迁移只当"模型快照"，永远不 `update`，建库仍以 `docs/sql` 脚本为准；
-- (b) 迁移作为唯一事实来源，现有库重建一次 —— 但这需要重跑 `01-master.sql`，**会清空已有数据**，
-  属于必须在 §9 红线之外单独批准的操作。
+#### 1. 三个 Writer 各自的职责，不允许长成上帝接口
+
+| 接口 | 只暴露这些方法 | 调用方 |
+|---|---|---|
+| `IInboundStockWriter` | `Receive`（货进暂存位）、`Putaway`（暂存位→正式货位）、`InspectionRelease`（待检→可用）、`Reject`（拒收扣回） | 入库域 |
+| `IOutboundStockWriter` | `Allocate`、`Release`、`IssueOut`、`ShipToTransit`、`ReceiveFromTransit` | 出库域 |
+| `IStocktakeStockWriter` | `Freeze`、`Adjust`、`Unfreeze` | 盘点域 |
+
+新增业务时**往对应接口加方法**，不要加一个通用 `ChangeAsync(IInventoryChange)`。
+理由：通用方法的参数会随时间膨胀成十几个字段，最后没人说得清它到底支持哪些场景，
+而且每个域的调用方都能看到全部能力 —— 等于没有边界。
+
+#### 2. 余额与流水必须同事务，流水要写变动前后快照
+
+每次变动固定三步，必须在**同一事务 / 同一次 `SaveChangesAsync`** 完成：
+
+```csharp
+// 1. 改余额（条件更新，见第 3 条）
+// 2. 插流水：BeforeOnHand / AfterOnHand 取变动前后的真实值
+// 3. （需要通知下游时）写 OutboxMessage
+```
+
+数据库有 `CK_InventoryTransaction_Consistency CHECK (BeforeOnHand + QuantityDelta = AfterOnHand)` 兜底。
+写错会直接抛异常 —— **这是故意的，不要为了让测试过去而放宽约束**。
+
+#### 3. 并发扣减：禁止「先查再改」
+
+```csharp
+// ❌ 两个请求都读到 100，都写 70 —— 少扣 30，且不报任何错
+var balance = await db.InventoryBalances.FindAsync(id);
+balance.Decrease(qty);
+await db.SaveChangesAsync();
+
+// ✅ 条件更新：让数据库判断够不够，看受影响行数
+var affected = await db.InventoryBalances
+    .Where(b => b.Id == id && b.OnHand - b.Allocated - b.Frozen >= qty.Value)
+    .ExecuteUpdateAsync(s => s.SetProperty(b => b.OnHand, b => b.OnHand - qty.Value), ct);
+
+if (affected == 0)
+    throw new DomainException($"库存不足：余额行 {id}，申请 {qty}。");
+```
+
+两层防线缺一不可：
+
+| 层 | 机制 | 拦住什么 |
+|---|---|---|
+| 领域层 | `InventoryBalance.Allocate()` 校验可用量 | 逻辑错误（分配超过可用） |
+| 数据库层 | 条件更新 / `RowVersion` 乐观并发 | 并发请求同时通过业务校验 |
+
+只用领域层会超卖；只用数据库层，用户看到的是"并发冲突"，不知道自己其实是库存不够。
+
+#### 4. 可用量永不落库，预留永不减 OnHand
+
+`Available = OnHand - Allocated - Frozen`，查询时算。
+任何"占用"只进 `Allocated`。
+
+**把预留直接减 `OnHand` 是本项目明令禁止的写法** —— 后果是"库存查询"和"可用库存"两个页面
+显示的数字对不上，业务方会天天问"我的货去哪了"。
+
+#### 5. 流水只增不改，纠错用红冲
+
+- 禁止 `UPDATE` / `DELETE` `InventoryTransaction`
+- 记错了就插一条**反向流水**：`QuantityDelta` 取相反数，`Remark` 写「红冲 <原流水Id>」
+- 理由：账错了要能查到"谁在什么时候改过"，物理改掉就永久失去线索
+
+#### 6. 移库 / 发货必须写两条流水，不是改一个字段
+
+| 场景 | 错误做法 | 正确做法 |
+|---|---|---|
+| 库内移库 | 改 `Balance.LocationId` | 源货位 `-qty` 一条 + 目标货位 `+qty` 一条 |
+| 发货转在途 | 改 `Balance.WarehouseId` | 实际仓 `-qty` + 在途仓 `+qty`，同一事务 |
+| 接收确认 | 在途仓直接减 | 在途仓 `-qty` + 收货仓 `+qty` |
+
+理由：追溯时"这托货什么时候从 A 挪到 B"必须能从流水看出来。改字段等于抹掉历史。
+
+#### 7. 在途仓不是真仓库
+
+`Warehouse.IsVirtual = 1` 的仓：
+
+- 不参与货位管理（`Location` 里没有它的货位）
+- **报表统计必须排除**，否则"总库存"会把在途算两遍
+- 库存查询默认过滤 `IsVirtual = 0`
+
+#### 8. 对账 Job 只告警，不自动修
+
+每天校验 `SUM(流水.QuantityDelta) == Balance.OnHand`。
+对不上时：**记录差异 + 告警 + 保留现场**，绝不允许自动修改余额。
+自动修等于销毁证据，而且修复逻辑本身可能就是错的。
+
+#### 9. 必须写的四个测试（缺一个都不算完成）
+
+| 测试 | 怎么测 | 通过标准 |
+|---|---|---|
+| 并发不超卖 | `Parallel.ForEachAsync` 并发 20 个扣减打同一余额，总量 100、每次扣 10 | 只有 10 个成功；最终 `OnHand = 0`、`Allocated = 0` |
+| 事务回滚 | 扣减后人为抛异常 | 余额与流水都回到变动前 |
+| 分配超可用量 | 可用 80，申请 100 | 抛 `DomainException`，余额一分不动 |
+| 全链路对账 | 收货→上架→拣货→发货→接收跑一遍 | `SUM(流水) == 余额`，且逐笔能对上单据号 |
+
+#### 10. 验收标准（M5 完成的唯一判据）
+
+跑完一条真实链路后，用这条 SQL 证明它是对的：
+
+```sql
+SELECT b.Id, b.OnHand,
+       ISNULL(SUM(t.QuantityDelta), 0) AS 流水累计,
+       b.OnHand - ISNULL(SUM(t.QuantityDelta), 0) AS 差额
+FROM dbo.InventoryBalance b
+LEFT JOIN dbo.InventoryTransaction t ON t.BalanceId = b.Id
+GROUP BY b.Id, b.OnHand
+HAVING b.OnHand <> ISNULL(SUM(t.QuantityDelta), 0);
+```
+
+**返回 0 行才算通过。** 返回任何一行都是 bug，不是"数据问题"。
+
+### EF 迁移策略（已决策，不再讨论）
+
+数据库是脚本建的、41 张表已在。`migrations add InitialCreate` 会生成整套 `CREATE TABLE`，
+在现有库上 `database update` 必然失败。
+
+**结论：走 (a)** —— 迁移只当"模型快照"，**永不 `database update`**；建库与改表以 `docs/sql/*.sql` 为唯一事实来源。
+
+放弃的 (b)「迁移为唯一事实来源」需要重跑 `01-master.sql` 清空数据，属于 §9 红线。
 
 ### 已定决策（不要再问，也不要改）
 

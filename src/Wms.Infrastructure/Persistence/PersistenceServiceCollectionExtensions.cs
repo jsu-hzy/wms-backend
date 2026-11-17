@@ -2,8 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wms.Application.Identity;
+using Wms.Application.Inbound;
 using Wms.Application.MasterData;
 using Wms.Infrastructure.Identity;
+using Wms.Infrastructure.Persistence.Inbound.Commands;
+using Wms.Infrastructure.Persistence.Inbound.Queries;
 using Wms.Infrastructure.Persistence.Identity;
 using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Interceptors;
@@ -125,6 +128,9 @@ public static class PersistenceServiceCollectionExtensions
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
         });
+
+        services.AddScoped<IReceiptOrderCommands, ReceiptOrderCommands>();
+        services.AddScoped<IReceiptOrderQueries, ReceiptOrderQueries>();
 
         return services;
     }
