@@ -225,6 +225,8 @@ app.UseWhen(
 
 app.MapOutboundEndpoints();
 
+app.MapReportEndpoints();
+
 app.MapMasterDataEndpoints();
 
 app.Run();

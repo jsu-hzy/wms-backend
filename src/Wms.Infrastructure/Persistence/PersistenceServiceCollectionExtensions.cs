@@ -6,7 +6,9 @@ using Wms.Application.Inbound;
 using Wms.Application.Inventory;
 using Wms.Application.MasterData;
 using Wms.Application.Outbound;
+using Wms.Application.Reports;
 using Wms.Infrastructure.Persistence.Outbound.Commands;
+using Wms.Infrastructure.Persistence.Reports;
 using Wms.Infrastructure.Identity;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
 using Wms.Infrastructure.Persistence.Inbound.Queries;
@@ -172,6 +174,9 @@ public static class PersistenceServiceCollectionExtensions
 
         // 盘点专用的库存写入口（第三个 Writer，语义与收发货完全不同）
         services.AddScoped<IStocktakeStockWriter, StocktakeStockWriter>();
+
+        // 报表：只查 vw_ 视图
+        services.AddScoped<IReportQueries, ReportQueries>();
 
         return services;
     }
