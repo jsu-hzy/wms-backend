@@ -68,6 +68,57 @@ internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOut
         });
     }
 
+    public async Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sourceNo))
+        {
+            throw new DomainException("释放占用必须指定来源单号。");
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            var allocations = await inventoryDb.Allocations
+                .Where(x => x.SourceNo == sourceNo && x.Status == AllocationStatus.Active)
+                .ToListAsync(cancellationToken);
+
+            if (allocations.Count == 0)
+            {
+                return 0;
+            }
+
+            var balanceIds = allocations.Select(x => x.BalanceId).Distinct().ToList();
+
+            var balances = await inventoryDb.Balances
+                .Where(x => balanceIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, cancellationToken);
+
+            var now = DateTime.Now;
+
+            foreach (var allocation in allocations)
+            {
+                if (!balances.TryGetValue(allocation.BalanceId, out var balance))
+                {
+                    throw new DomainException(
+                        $"占用记录 {allocation.Id} 指向的余额 {allocation.BalanceId} 不存在，数据已损坏。");
+                }
+
+                // 先回退余额上的分配量，再把占用记录置为已释放 —— 两者必须成对，
+                // 只做一边就会出现"余额说占着、占用表说放了"的永久错位。
+                balance.Release(allocation.Quantity);
+                allocation.Release(now);
+            }
+
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return allocations.Count;
+        });
+    }
+
     /// <summary>
     /// 单行分配的核心逻辑：不自己开事务、不 SaveChanges —— 由调用方决定事务边界。
     ///

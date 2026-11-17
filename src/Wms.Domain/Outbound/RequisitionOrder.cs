@@ -197,6 +197,31 @@ public sealed class RequisitionOrder : AuditedEntity
     /// </summary>
     public void RecordAllocation(int lineNumber, Quantity allocated) =>
         GetLine(lineNumber).RecordAllocation(allocated);
+
+    /// <summary>
+    /// 释放全部占用：撤销分配，单据回到「新建」。
+    ///
+    /// 为什么不设一个「已取消」状态？
+    /// 因为数据库的 CHECK (Status BETWEEN 1 AND 7) 里没有取消态（1 新建 … 7 已完成）。
+    /// 与其偷偷借用一个语义不符的数字，不如让"撤销分配"回到"新建"——
+    /// 这样单据还能重新分配，也符合现场"先撤下来、等下批货再发"的实际用法。
+    /// </summary>
+    public void ReleaseAllocations()
+    {
+        // 允许「新建」状态也执行：库里可能存在"单据还是新建、但库存已被占用"的历史脏数据，
+        // 释放要能把这种状态也修正回来，否则只能靠人工改库。
+        if (Status is not (RequisitionOrderStatus.Allocated or RequisitionOrderStatus.Created))
+        {
+            throw new DomainException($"单据当前为 {Status}，只有新建或已分配状态可以释放占用。");
+        }
+
+        foreach (var line in _lines)
+        {
+            line.ResetAllocation();
+        }
+
+        Status = RequisitionOrderStatus.Created;
+    }
 }
 
 /// <summary>
@@ -304,5 +329,18 @@ public sealed class RequisitionOrderLine
         {
             Status = RequisitionLineStatus.Allocated;
         }
+    }
+
+    /// <summary>释放分配：分配量归零，行回到待分配。已拣货的行不允许释放。</summary>
+    public void ResetAllocation()
+    {
+        if (Status is RequisitionLineStatus.Picked or RequisitionLineStatus.Received)
+        {
+            throw new DomainException(
+                $"第 {LineNumber} 行已开始拣货（{Status}），不能释放占用；请走退货流程。");
+        }
+
+        AllocatedQuantity = Quantity.Zero;
+        Status = RequisitionLineStatus.WaitAllocate;
     }
 }

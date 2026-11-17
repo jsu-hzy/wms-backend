@@ -22,6 +22,16 @@ public static class OutboundEndpoints
             })
             .WithSummary("新建要料单并立即分配库存（分配不到则整单失败）");
 
+        group.MapPost("/requisitions/{id:long}/release", async (
+                long id,
+                IRequisitionCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.ReleaseAsync(id, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("释放占用：撤销分配，单据回到新建（已拣货的行不允许）");
+
         group.MapGet("/requisitions/{id:long}", async (
                 long id,
                 IRequisitionCommands commands,

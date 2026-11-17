@@ -85,6 +85,26 @@ internal sealed class RequisitionCommands(
         return order.Id;
     }
 
+    public async Task ReleaseAsync(long id, CancellationToken cancellationToken)
+    {
+        var order = await _db.RequisitionOrders
+            .Include(x => x.Lines)
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
+            ?? throw new DomainException($"要料单 {id} 不存在。");
+
+        // 先释放库存（库存域事务），再回写单据：
+        // 反过来会出现"单据说没占、库存还占着"，可用量长期偏小且没人发现。
+        var released = await _stockWriter.ReleaseAsync(order.RequisitionNo, cancellationToken);
+
+        if (released == 0)
+        {
+            throw new DomainException($"要料单 {order.RequisitionNo} 没有可释放的占用记录。");
+        }
+
+        order.ReleaseAllocations();
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<RequisitionDto?> GetAsync(long id, CancellationToken cancellationToken)
     {
         var order = await _db.RequisitionOrders

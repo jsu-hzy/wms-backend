@@ -18,4 +18,10 @@ public interface IRequisitionCommands
 
     /// <summary>按 Id 取详情。</summary>
     Task<RequisitionDto?> GetAsync(long id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 释放占用：撤销分配、单据回到「新建」。
+    /// 已开始拣货的行不允许释放（货已经动了，只能走退货）。
+    /// </summary>
+    Task ReleaseAsync(long id, CancellationToken cancellationToken);
 }

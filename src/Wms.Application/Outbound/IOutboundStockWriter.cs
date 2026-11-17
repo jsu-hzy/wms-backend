@@ -30,6 +30,17 @@ public interface IOutboundStockWriter
     Task<IReadOnlyList<AllocateResult>> AllocateBatchAsync(
         IReadOnlyList<AllocateRequest> requests,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 释放某张单据占用的全部库存（任务取消、要料撤销）。
+    ///
+    /// 必须按来源单号释放，而不是按余额：同一余额可能被多张单占用，
+    /// 按余额释放会释放掉别人的份额。
+    /// </summary>
+    /// <param name="sourceNo">来源单号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>释放的占用条数。</returns>
+    Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken);
 }
 
 /// <summary>分配请求。</summary>
