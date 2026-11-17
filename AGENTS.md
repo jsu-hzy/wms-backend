@@ -173,6 +173,10 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | `Wms.Api` | `Program.cs`、`GlobalExceptionHandler`（422/500 分流）、`DemoEndpoints` |
 | 测试 | `Wms.Domain.Tests` 19 个，全绿 |
 | **数据库** | **41 张表已建并实测通过**，脚本 `docs/sql/01~06`，设计说明 `docs/04-数据库设计.md` |
+| **M1 基础设施 + 主数据映射** | 主数据域 9 张表：实体 + 每表一个 `IEntityTypeConfiguration` + `MasterDataDbContext` + 审计拦截器 + `Quantity` 值转换；`/health/db` 在真实库上读通（units 4 / materials 3 / warehouses 2 / zones 5 / locations 6） |
+| **M2 主数据域（读 + 写，已完成）** | 9 张表全覆盖：Unit / Material / **UnitConversion** / Warehouse / Zone / Location / Partner / Employee / EmployeeZone。读：7 组 DTO + 6 个查询接口 + EF 实现 + 8 个 GET 端点；写：领域工厂 + `Update/Activate/Deactivate` + 11 个 FluentValidation 校验器 + 5 个命令实现 + 17 个 POST/PUT/PATCH/DELETE 端点；`ValidationFailedException` → 422 带字段级 errors；测试 19 → **55** 个 |
+| **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
+| **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
 **健康基线（2026-11-17 复验，交接时对照）**
 
@@ -183,26 +187,48 @@ D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 19 / 失败 
 
 ### 空着的（有意为之）
 
-- `Wms.Application`：用例编排要等 DbContext 落地
-- `Wms.Infrastructure`：**表已建好，EF Core 映射还没写**（S2 剩余部分）
-- 审计字段（CreatedAt/UpdatedAt）：要和 EF Core 拦截器一起做
-- `Wms.Api.Tests`：只有 csproj，一个测试都没有（集成测试等 S3 有接口后再写）；跑 `test Wms.slnx` 会提示"没有可用测试"，属正常，不是故障
+- `Wms.Application`：用例编排要等 M2 主数据读写一起落地
+- `Wms.Infrastructure`：**只映射了主数据域 9 张表**，库存/入库/出库/盘点四域的表还没有实体与 DbContext
+- `Wms.Api.Tests`：空壳项目已删（2026-11-17 二次确认），集成测试等 M3 有鉴权接口后再建
 
 ---
 
-## 8. 下一步任务（S2 剩余：EF Core 映射）
+## 8. 后续模块排期
 
-**表结构已完成**（41 张表，见 `docs/04-数据库设计.md` 与 `docs/sql/`），
-接下来把这些表映射到 C#：
+M1（基础设施 + 映射）、M2（主数据读写）、M3（身份权限）已完成（§7），下面是剩余部分，**按顺序做，不跳步**：
 
-1. **实体类**：`Wms.Domain` 里按域补实体（`InventoryBalance`、`PickTask` 已有）
-2. **DbContext 按域拆**：`MasterDataDbContext` / `InboundDbContext` / `InventoryDbContext` / `OutboundDbContext`
-   —— **不要**建一个含 41 张表的大 DbContext
-3. **实体配置**：每个实体一个 `IEntityTypeConfiguration<T>` 文件；
-   `RowVersion` 用 `.IsRowVersion()`；数量列用 `.HasPrecision(18, 4)`
-4. **迁移**：`dotnet ef migrations add InitialCreate`，
-   并验证 `dotnet ef migrations script --idempotent` 能生成可执行脚本
-5. **对账 Job**：`SUM(流水) == 余额` 的日检任务（库存可信度的最后一道保险）
+| 模块 | 内容 | 验收 |
+|---|---|---|
+| M4 入库域 | 收货 → 质检 → 上架，库存经 `IInboundStockWriter` 落账（**不许直接改库存表**） | 一条收货单跑通，流水正确 |
+| M5 库存域 | 三数量口径、分配、流水、日对账 Job（`SUM(流水) == 余额`） | 对账 Job 能发现人为改库 |
+| M6 出库域 | 要料 → 任务 → 拣货 → 发货 → 接收；并发扣减压测 | 压测脚本证明不超卖 |
+| M7 盘点 + 报表 | 盘点差异过账；报表只查 `vw_` 视图 | 账实一致、报表与流水对得上 |
+
+**迁移策略已定（2026-11-17）**：走方案 (a) ——
+EF 迁移只作模型快照，**永不 `database update`**；建库与改表仍以 `docs/sql/*.sql` 为唯一事实来源。
+理由：现有库是脚本建的、已有业务数据，`InitialCreate` 迁移在现有库上执行必然失败，
+而"用迁移重建库"意味着重跑 `01-master.sql` 清空数据（见 §9 红线）。
+
+### M1 落地的 EF 映射约定（后续四个域照此办，不要另发明一套）
+
+| 约定 | 为什么 |
+|---|---|
+| 每个域一个 `DbContext`，配置逐个 `ApplyConfiguration` 显式注册 | 扫全程序集会悄悄把别的域的配置装进来，域边界形同虚设 |
+| 每个实体一个 `IEntityTypeConfiguration<T>` 文件 | 几百行挤一个文件，改一处要通读全篇 |
+| `RowVersion` 一律 `.IsRowVersion()` | 数据库层防并发覆盖，与业务层校验构成两层防线 |
+| 数量列 `.HasConversion(QuantityConverter.Instance).HasPrecision(18,4)` | 唯一转换点，精度与 `Quantity.Scale`、数据库列三者锁死 |
+| **布尔/数值列禁止 `.HasDefaultValue(...)`** | EF 靠 CLR 默认值判断"是否赋过值"，配了默认值后 `false` 会被当成未赋值而省略该列，DB 再套默认 `true` —— 想停用却存成启用，而且不报错 |
+| 审计字段一律交给 `AuditSaveChangesInterceptor` | 41 张表上百个写入点，靠人记得填，漏掉的那处就是出事的那处 |
+| 不实现 `IAuditable` 的表（如 `EmployeeZone`），列要 `.HasDefaultValueSql("SYSDATETIME()")` | 否则 EF 会插入 `0001-01-01` 覆盖数据库默认值 |
+
+### 待作者决策（M2 开工前确认）
+
+**EF 迁移怎么处理？** 数据库是脚本建的，41 张表已在。此时 `migrations add InitialCreate`
+会生成整套 `CREATE TABLE`，直接在现有库上 `database update` 必然失败。两条路：
+
+- (a) 迁移只当"模型快照"，永远不 `update`，建库仍以 `docs/sql` 脚本为准；
+- (b) 迁移作为唯一事实来源，现有库重建一次 —— 但这需要重跑 `01-master.sql`，**会清空已有数据**，
+  属于必须在 §9 红线之外单独批准的操作。
 
 ### 已定决策（不要再问，也不要改）
 
@@ -222,6 +248,10 @@ D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 19 / 失败 
 
 ## 9. 禁止事项
 
+- ❌ **重跑 `docs/sql/01-master.sql`** —— 文件开头就是 `DROP DATABASE WmsDb`，跑一次数据全没。
+  库已建好（41 张表 + 种子数据），要改结构请写增量脚本，不要重跑建库脚本
+- ❌ **未经作者确认执行任何 DDL / DML 或 `.sql` 脚本** —— 只读查询（`SELECT`、`sys.*`）可以直接跑，写操作先问
+- ❌ 对现有库执行 `dotnet ef database update`（迁移只作模型快照，见 §8）
 - ❌ 改 M0 范围（收发两条线 + 库存域 + 基础报表），不要主动加拆托组托、IQC、报表大屏
 - ❌ 引入 AutoMapper、MediatR、RabbitMQ、Kafka、Docker（一期）
 - ❌ 用 `float` / `double` 存数量

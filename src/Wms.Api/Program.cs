@@ -1,6 +1,15 @@
+using System.Text;
 using System.Text.Json.Serialization;
+using FluentValidation;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
 using Wms.Api.Endpoints;
 using Wms.Api.Middleware;
+using Wms.Api.Security;
+using Wms.Application.Identity;
+using Wms.Application.MasterData.Validators;
+using Wms.Contracts.MasterData;
+using Wms.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -14,6 +23,79 @@ builder.Services.AddProblemDetails();
 
 // 全局异常处理：DomainException → 422，其他 → 500
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+// 持久化：每个域一个 DbContext、一处注册。
+// 连接串缺失时立刻抛异常而不是退化成空串 —— 启动即失败好过运行到第一个请求才 500。
+var connectionString = builder.Configuration.GetConnectionString("WmsDb")
+    ?? throw new InvalidOperationException("缺少连接串 ConnectionStrings:WmsDb，请检查 appsettings.json。");
+
+builder.Services.AddMasterDataPersistence(connectionString);
+builder.Services.AddIdentityPersistence(connectionString);
+
+// ── 认证与授权 ────────────────────────────────────────────────
+// 必须在 AddMasterDataPersistence 之后注册：它内部的 TryAdd 会先占位，
+// 这里后注册的实现优先级更高，审计字段才会记真实登录名而不是 system
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserProvider, HttpContextCurrentUserProvider>();
+builder.Services.AddSingleton<ITokenIssuer, JwtTokenIssuer>();
+
+// 必须显式 Configure：JwtTokenIssuer 通过 IOptions<JwtOptions> 拿配置，
+// 少了这一行它拿到的是默认实例（Key 为空串），直到签发令牌时才炸
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+
+var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
+    ?? throw new InvalidOperationException("缺少 Jwt 配置节，请检查 appsettings.json。");
+
+// 启动即校验：密钥太短会让 HS256 的安全性大打折扣，
+// 这种事等到第一次签发令牌才报错就太晚了
+if (jwtOptions.Key.Length < 32)
+{
+    throw new InvalidOperationException("Jwt:Key 至少需要 32 个字符（256 位），请检查配置。");
+}
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key)),
+            ValidateLifetime = true,
+
+            // 默认容忍 5 分钟时钟偏差。缩到 30 秒：令牌过期后应尽快失效，
+            // 同时仍能吸收容器间的小幅时钟漂移
+            ClockSkew = TimeSpan.FromSeconds(30),
+
+            // 让 User.Identity.Name 取 sub 声明（登录名），避免到处写 FindFirst
+            NameClaimType = "sub"
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+// 校验器注册在组合根：Application 只负责"规则怎么写"，不关心容器怎么装配。
+// 每个请求 DTO 一个校验器，按需注册，避免一次性扫程序集带来的隐式依赖。
+builder.Services.AddScoped<IValidator<CreateMaterialRequest>, CreateMaterialRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateMaterialRequest>, UpdateMaterialRequestValidator>();
+builder.Services.AddScoped<IValidator<CreateUnitRequest>, CreateUnitRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateUnitRequest>, UpdateUnitRequestValidator>();
+builder.Services.AddScoped<IValidator<CreatePartnerRequest>, CreatePartnerRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdatePartnerRequest>, UpdatePartnerRequestValidator>();
+builder.Services.AddScoped<IValidator<CreateWarehouseRequest>, CreateWarehouseRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateWarehouseRequest>, UpdateWarehouseRequestValidator>();
+builder.Services.AddScoped<IValidator<CreateZoneRequest>, CreateZoneRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateZoneRequest>, UpdateZoneRequestValidator>();
+builder.Services.AddScoped<IValidator<CreateLocationRequest>, CreateLocationRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateLocationRequest>, UpdateLocationRequestValidator>();
+builder.Services.AddScoped<IValidator<CreateEmployeeRequest>, CreateEmployeeRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateEmployeeRequest>, UpdateEmployeeRequestValidator>();
+builder.Services.AddScoped<IValidator<SetEmployeeZonesRequest>, SetEmployeeZonesRequestValidator>();
+builder.Services.AddScoped<IValidator<CreateUnitConversionRequest>, CreateUnitConversionRequestValidator>();
+builder.Services.AddScoped<IValidator<UpdateUnitConversionRequest>, UpdateUnitConversionRequestValidator>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -31,6 +113,11 @@ var app = builder.Build();
 // 顺序有讲究：异常处理必须放在最外层，才能兜住后面所有环节抛出的异常
 
 app.UseExceptionHandler();
+
+// 顺序不能反：先认证（你是谁），再授权（你能做什么）。
+// 反过来授权阶段拿不到用户身份，所有受保护接口都会 401。
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
@@ -53,5 +140,38 @@ app.MapGet("/health", () => Results.Ok(new
 .WithSummary("健康检查");
 
 app.MapDemoEndpoints();
+
+// 持久化自检：验证"实体映射 ↔ 真实数据库"对得上，不参与 /health 的存活判定
+app.MapPersistenceHealthEndpoints();
+
+// ── 主数据写操作权限守卫 ──────────────────────────────────────
+// 为什么用路径守卫而不是端点过滤器？
+// 主数据写操作共十几处，逐处挂过滤器时"漏挂一个"就是一个后门，而且很难在评审中发现。
+// 这里用一个粗粒度权限点（masterdata.write）覆盖整片写操作，漏挂的概率为零。
+// 代价是它与路由前缀绑定：改前缀必须同步改这里，所以只用于这种"整片同权限"的场景；
+// 像 outbound.pick.submit 这种细粒度、与具体端点一一对应的权限，仍用
+// RequirePermission 端点过滤器（见 Security/PermissionEndpointExtensions.cs）。
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/master-data")
+               && !HttpMethods.IsGet(context.Request.Method)
+               && !HttpMethods.IsHead(context.Request.Method),
+    branch => branch.Use(async (context, next) =>
+    {
+        var granted = context.User.FindAll(PermissionEndpointExtensions.PermissionClaimType)
+            .Any(claim => claim.Value == "masterdata.write");
+
+        if (!granted)
+        {
+            // 401 是"没登录"，403 是"登录了但没这个权限"
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        await next();
+    }));
+
+app.MapAuthEndpoints();
+
+app.MapMasterDataEndpoints();
 
 app.Run();

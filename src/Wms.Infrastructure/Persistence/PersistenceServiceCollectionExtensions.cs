@@ -1,0 +1,107 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Wms.Application.Identity;
+using Wms.Application.MasterData;
+using Wms.Infrastructure.Identity;
+using Wms.Infrastructure.Persistence.Identity;
+using Wms.Infrastructure.Persistence.Interceptors;
+using Wms.Infrastructure.Persistence.MasterData;
+using Wms.Infrastructure.Persistence.MasterData.Commands;
+using Wms.Infrastructure.Persistence.MasterData.Queries;
+using Wms.Infrastructure.Security;
+
+namespace Wms.Infrastructure.Persistence;
+
+/// <summary>
+/// 基础设施层的 DI 注册入口。Api 只调这一个方法，不直接 new 任何 DbContext。
+///
+/// 为什么 DbContext 用 Scoped？
+/// 一个 HTTP 请求内共享同一个上下文，才能让"查询 → 判断 → 写入"看到同一个快照；
+/// 请求结束即释放，链接回到连接池。用 Singleton 会把整个请求的数据一直挂在内存里，
+/// 更糟的是并发请求共用上下文会直接抛"上下文不支持并发操作"。
+///
+/// 为什么拦截器也从 DI 取，而不是 new 一个？
+/// 因为它依赖 <see cref="ICurrentUserProvider"/>。new 出来就固定成 system 了，
+/// M3 接 JWT 后要换成"当前登录用户"，必须走 DI 才能替换。
+/// </summary>
+public static class PersistenceServiceCollectionExtensions
+{
+    /// <summary>
+    /// 注册主数据域的持久化。后续每个域各有一个 DbContext 注册方法，
+    /// 保持"一个域一处注册"，避免将来出现一个 3000 行的巨型注册方法。
+    /// </summary>
+    public static IServiceCollection AddMasterDataPersistence(
+        this IServiceCollection services,
+        string connectionString)
+    {
+        // 只注册一次：M3 接入 JWT 时用 TryAdd 之外的注册覆盖它（后注册的优先）
+        services.TryAddScoped<ICurrentUserProvider, SystemUserProvider>();
+        services.TryAddScoped<AuditSaveChangesInterceptor>();
+
+        services.AddDbContext<MasterDataDbContext>((serviceProvider, options) =>
+        {
+            options.UseSqlServer(connectionString, sql =>
+            {
+                // 迁移历史表独立命名，和后续其它域的上下文区分开
+                sql.MigrationsHistoryTable("__EFMigrationsHistory_MasterData");
+                // 瞬时故障重试：网络抖动、SQL Server 重启时自动重试，避免整单失败
+                sql.EnableRetryOnFailure(maxRetryCount: 3);
+            });
+
+            options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+        });
+
+        // 读模型：接口定义在 Application，实现留在这里。
+        // Api 只依赖接口，因此将来把某个查询换成 Dapper 手写 SQL 时，端点不用改。
+        services.AddScoped<IUnitQueries, UnitQueries>();
+        services.AddScoped<IMaterialQueries, MaterialQueries>();
+        services.AddScoped<IWarehouseQueries, WarehouseQueries>();
+        services.AddScoped<IPartnerQueries, PartnerQueries>();
+        services.AddScoped<IEmployeeQueries, EmployeeQueries>();
+        services.AddScoped<IUnitConversionQueries, UnitConversionQueries>();
+
+        // 写用例：实现留在基础设施层，Application 只留接口
+        services.AddScoped<IMaterialCommands, MaterialCommands>();
+        services.AddScoped<IUnitCommands, UnitCommands>();
+        services.AddScoped<IPartnerCommands, PartnerCommands>();
+        services.AddScoped<IOrganizationCommands, OrganizationCommands>();
+        services.AddScoped<IEmployeeCommands, EmployeeCommands>();
+        services.AddScoped<IUnitConversionCommands, UnitConversionCommands>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// 注册身份权限域的持久化与安全服务。
+    ///
+    /// 为什么与主数据分开注册？
+    /// 这样 Api 的 Program.cs 一眼能看出"这个应用连了几个库上下文"，
+    /// 也方便将来把权限库拆到独立实例上（只改这一行的连接串）。
+    /// </summary>
+    public static IServiceCollection AddIdentityPersistence(
+        this IServiceCollection services,
+        string connectionString)
+    {
+        services.TryAddScoped<AuditSaveChangesInterceptor>();
+
+        services.AddDbContext<IdentityDbContext>((serviceProvider, options) =>
+        {
+            options.UseSqlServer(connectionString, sql =>
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory_Identity");
+                sql.EnableRetryOnFailure(maxRetryCount: 3);
+            });
+
+            options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+        });
+
+        // 密码哈希是无状态的，单例即可（少一次分配，也少一次 DI 解析）
+        services.TryAddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+
+        // 登录用例依赖 IdentityDbContext（Scoped），所以自己也必须是 Scoped
+        services.AddScoped<IAuthService, AuthService>();
+
+        return services;
+    }
+}

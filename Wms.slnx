@@ -7,7 +7,6 @@
     <Project Path="src/Wms.Infrastructure/Wms.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Wms.Api.Tests/Wms.Api.Tests.csproj" />
     <Project Path="tests/Wms.Domain.Tests/Wms.Domain.Tests.csproj" />
   </Folder>
 </Solution>

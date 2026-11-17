@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Wms.Application.Common;
 using Wms.Domain.Common;
 
 namespace Wms.Api.Middleware;
@@ -25,6 +26,32 @@ public sealed class GlobalExceptionHandler(
         Exception exception,
         CancellationToken cancellationToken)
     {
+        // 入参校验失败：422 + 字段级错误，前端可以直接把每条错误挂到对应输入框
+        if (exception is ValidationFailedException validationFailed)
+        {
+            logger.LogInformation(
+                "入参校验失败：{Path} - {Fields}",
+                httpContext.Request.Path,
+                string.Join(", ", validationFailed.Errors.Keys));
+
+            httpContext.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+
+            return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = httpContext,
+                Exception = exception,
+                ProblemDetails = new ProblemDetails
+                {
+                    Status = StatusCodes.Status422UnprocessableEntity,
+                    Title = "请求参数不合法",
+                    Detail = validationFailed.Message,
+                    Type = "https://httpstatuses.io/422",
+                    // 字段级明细放在扩展字段里，前端按 propertyName 定位输入框
+                    Extensions = { ["errors"] = validationFailed.Errors }
+                }
+            });
+        }
+
         if (exception is not DomainException domainException)
         {
             // 交给框架默认处理（500）。这里不吞掉，是为了让真正的 bug 保持刺眼。

@@ -3,6 +3,12 @@
   <!-- Application 层：用例编排。
        注意：本文件不得出现 Microsoft.EntityFrameworkCore 的 PackageReference，
        否则依赖方向就被破坏（见 docs/02-技术栈选型.md §5.3）。 -->
+  <!-- FluentValidation 只出现在 Application：校验属于用例编排的职责，
+       Domain 不依赖任何 NuGet 包，Api 也不需要知道用的是哪个校验库。 -->
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" Version="12.0.0" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Wms.Domain\Wms.Domain.csproj" />
     <ProjectReference Include="..\Wms.Contracts\Wms.Contracts.csproj" />

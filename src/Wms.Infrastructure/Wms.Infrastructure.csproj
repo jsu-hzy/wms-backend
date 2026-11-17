@@ -1,5 +1,16 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- 基础设施层：EF Core、Redis、外部集成。
+       手写 PackageReference 而不是 dotnet add package 之外的命令，
+       因为 SDK 10.0.404 上 `dotnet add reference` 会报 codestyle targets 错误（见 AGENTS.md §2）。 -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.3" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Wms.Application\Wms.Application.csproj" />
     <ProjectReference Include="..\Wms.Domain\Wms.Domain.csproj" />
