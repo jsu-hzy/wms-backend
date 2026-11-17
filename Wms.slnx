@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Wms.Api/Wms.Api.csproj" />
+    <Project Path="src/Wms.Application/Wms.Application.csproj" />
+    <Project Path="src/Wms.Contracts/Wms.Contracts.csproj" />
+    <Project Path="src/Wms.Domain/Wms.Domain.csproj" />
+    <Project Path="src/Wms.Infrastructure/Wms.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Wms.Api.Tests/Wms.Api.Tests.csproj" />
+    <Project Path="tests/Wms.Domain.Tests/Wms.Domain.Tests.csproj" />
+  </Folder>
+</Solution>

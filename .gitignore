@@ -1,0 +1,17 @@
+# 构建产物
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+*.user
+*.suo
+.vs/
+
+# 本地配置与密钥（绝不入库）
+appsettings.Local.json
+appsettings.*.local.json
+*.pfx
+
+# 日志
+logs/
+*.log

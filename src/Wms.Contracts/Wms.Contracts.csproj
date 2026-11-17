@@ -1,0 +1,10 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Contracts 只放 DTO 与请求/响应模型，不放任何业务逻辑。
+       依赖 Domain 仅为了复用枚举类型（枚举不含业务行为），
+       严禁在此暴露 Domain 实体。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\Wms.Domain\Wms.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
