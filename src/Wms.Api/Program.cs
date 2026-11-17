@@ -201,6 +201,8 @@ app.MapAuthEndpoints();
 
 app.MapInboundEndpoints();
 
+app.MapInventoryEndpoints();
+
 app.MapMasterDataEndpoints();
 
 app.Run();

@@ -161,6 +161,9 @@ public static class PersistenceServiceCollectionExtensions
         // 入库专用的库存写入口：入库域只认这个接口，拿不到 InventoryDbContext
         services.AddScoped<IInboundStockWriter, InboundStockWriter>();
 
+        // 对账：接口与后台 Job 复用同一实现，避免两套口径
+        services.AddScoped<IInventoryReconciliation, InventoryReconciliation>();
+
         return services;
     }
 }
