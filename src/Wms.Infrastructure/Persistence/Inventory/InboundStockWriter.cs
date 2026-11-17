@@ -142,6 +142,138 @@ internal sealed class InboundStockWriter(
         });
     }
 
+    public async Task<PutawayStockResult> PutawayAsync(PutawayStockRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("上架数量必须大于 0。");
+        }
+
+        var labelCode = request.LabelCode?.Trim()
+            ?? throw new DomainException("上架必须指定标签码。");
+
+        var label = await inventoryDb.Labels
+            .FirstOrDefaultAsync(x => x.LabelCode == labelCode, cancellationToken)
+            ?? throw new DomainException($"标签 {labelCode} 不存在，无法上架。");
+
+        var target = await ResolveLocationAsync(request.ToLocationId, cancellationToken);
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            // 源余额：这一托货当前在哪、有多少，由库存域自己判断 ——
+            // 入库域不该关心"货在哪个暂存位"，那是库存的位置信息
+            // 不能用 OrderByDescending(x => x.OnHand.Value)：Quantity 是值对象 + 值转换器，
+            // 在表达式树里再取 .Value 属于"属性里再取属性"，EF 无法翻译成 SQL，会在运行期抛错。
+            // 一托货在暂存位只有一条余额，按 Id 取最新即可。
+            var fromBalance = await inventoryDb.Balances
+                .Where(x => x.LabelId == label.Id)
+                .OrderByDescending(x => x.Id)
+                .FirstOrDefaultAsync(cancellationToken)
+                ?? throw new DomainException($"标签 {labelCode} 没有任何库存记录，无法上架。");
+
+            if (fromBalance.LocationId == request.ToLocationId)
+            {
+                throw new DomainException("目标货位与当前货位相同，货没有移动。");
+            }
+
+            if (request.Quantity > fromBalance.OnHand.Value)
+            {
+                throw new DomainException(
+                    $"上架数量 {request.Quantity} 超过该货位现存量 {fromBalance.OnHand.Value}。");
+            }
+
+            var fromBefore = fromBalance.OnHand.Value;
+            fromBalance.Decrease(Quantity.Of(request.Quantity));
+
+            inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: fromBalance.WarehouseId,
+                zoneId: fromBalance.ZoneId,
+                locationId: fromBalance.LocationId,
+                moveType: StockMoveType.Putaway,
+                quantityDelta: -request.Quantity,
+                beforeOnHand: fromBefore,
+                sourceType: SourceTypeReceipt,
+                sourceNo: request.SourceNo,
+                balanceId: fromBalance.Id,
+                batchNo: label.BatchNo,
+                sourceLineNo: request.SourceLineNo,
+                remark: "上架移出收货暂存位"));
+
+            // 目标货位余额：同一标签、同一状态，可能已存在（分批上架）
+            var toBalance = await inventoryDb.Balances
+                .FirstOrDefaultAsync(
+                    x => x.LabelId == label.Id
+                         && x.LocationId == request.ToLocationId
+                         && x.Status == fromBalance.Status,
+                    cancellationToken);
+
+            if (toBalance is null)
+            {
+                toBalance = InventoryBalance.Create(
+                    labelId: label.Id,
+                    materialId: label.MaterialId,
+                    warehouseId: target.WarehouseId,
+                    zoneId: target.ZoneId,
+                    locationId: target.LocationId,
+                    batchNo: label.BatchNo,
+                    status: fromBalance.Status,
+                    expiryDate: label.ExpiryDate);
+
+                inventoryDb.Balances.Add(toBalance);
+            }
+
+            var toBefore = toBalance.OnHand.Value;
+            toBalance.Increase(Quantity.Of(request.Quantity));
+
+            inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: target.WarehouseId,
+                zoneId: target.ZoneId,
+                locationId: target.LocationId,
+                moveType: StockMoveType.Putaway,
+                quantityDelta: request.Quantity,
+                beforeOnHand: toBefore,
+                sourceType: SourceTypeReceipt,
+                sourceNo: request.SourceNo,
+                balanceId: toBalance.Id == 0 ? null : toBalance.Id,
+                batchNo: label.BatchNo,
+                sourceLineNo: request.SourceLineNo,
+                remark: "上架移入正式货位"));
+
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return new PutawayStockResult(
+                label.Id,
+                fromBalance.LocationId,
+                fromBalance.Id,
+                toBalance.Id,
+                toBalance.OnHand.Value);
+        });
+    }
+
+    /// <summary>按货位 Id 反查它所属的仓库与库区（目标货位需要现查）。</summary>
+    private async Task<ReceivingSlot> ResolveLocationAsync(long locationId, CancellationToken cancellationToken)
+    {
+        var row = await (
+                from loc in masterDataDb.Locations.AsNoTracking()
+                join zone in masterDataDb.Zones.AsNoTracking() on loc.ZoneId equals zone.Id
+                where loc.Id == locationId && loc.IsActive
+                select new { LocationId = loc.Id, zone.WarehouseId, zone.Id })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return row is null
+            ? throw new DomainException($"货位 {locationId} 不存在或已停用，不能作为上架目标。")
+            : new ReceivingSlot(row.LocationId, row.WarehouseId, row.Id);
+    }
+
     /// <summary>
     /// 解析收货暂存位：该仓库下类型为「收货区」且启用的货位，取拣货顺序最小的那个。
     ///

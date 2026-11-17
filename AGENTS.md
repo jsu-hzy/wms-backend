@@ -176,7 +176,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | **M1 基础设施 + 主数据映射** | 主数据域 9 张表：实体 + 每表一个 `IEntityTypeConfiguration` + `MasterDataDbContext` + 审计拦截器 + `Quantity` 值转换；`/health/db` 在真实库上读通（units 4 / materials 3 / warehouses 2 / zones 5 / locations 6） |
 | **M2 主数据域（读 + 写，已完成）** | 9 张表全覆盖：Unit / Material / **UnitConversion** / Warehouse / Zone / Location / Partner / Employee / EmployeeZone。读：7 组 DTO + 6 个查询接口 + EF 实现 + 8 个 GET 端点；写：领域工厂 + `Update/Activate/Deactivate` + 11 个 FluentValidation 校验器 + 5 个命令实现 + 17 个 POST/PUT/PATCH/DELETE 端点；`ValidationFailedException` → 422 带字段级 errors；测试 19 → **55** 个 |
 | **M4 入库域（收货链路已通）** | `ReceiptOrder` 聚合 + `ReceiptOrderLine` 三段状态机；`InboundDbContext`（收单/行两表映射，无库存 DbSet）；`IReceiptOrderCommands/Queries` + 7 个端点（建单/列表/详情/点收/开检/质检/取消）；测试 61 → **73**。**上架未开放**：改库存必须经 M5 的 `IInboundStockWriter` |
-| **M5 库存域（模型与映射已完成，写入口待接）** | 按已确认表结构重构 `InventoryBalance`（LabelId/MaterialId/WarehouseId/ZoneId/LocationId/ExpiryDate/InboundAt，**不再用编码字符串**）；新增 `Label`、`InventoryTransaction`（只增不改）；`InventoryDbContext` 三表映射，流水聚集索引按 `(OccurredAt, Id)`、主键非聚集；测试 73 → **81** |
+| **M5 库存域（收货记账已通）** | 按已确认表结构重构 `InventoryBalance`（LabelId/MaterialId/WarehouseId/ZoneId/LocationId/ExpiryDate/InboundAt，**不再用编码字符串**）；新增 `Label`、`InventoryTransaction`（只增不改）；`InventoryDbContext` 三表映射，流水聚集索引按 `(OccurredAt, Id)`、主键非聚集；`IInboundStockWriter` + 实现（标签 → 暂存位余额 → 流水，同一事务）；测试 73 → **81** |
 | **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
 | **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
@@ -219,6 +219,8 @@ EF 迁移只作模型快照，**永不 `database update`**；建库与改表仍�
 | 每个实体一个 `IEntityTypeConfiguration<T>` 文件 | 几百行挤一个文件，改一处要通读全篇 |
 | `RowVersion` 一律 `.IsRowVersion()` | 数据库层防并发覆盖，与业务层校验构成两层防线 |
 | 数量列 `.HasConversion(QuantityConverter.Instance).HasPrecision(18,4)` | 唯一转换点，精度与 `Quantity.Scale`、数据库列三者锁死 |
+| **禁止在 LINQ/ORDER BY 里写 `x.Quantity.Value`** | `Quantity` 是值对象 + 值转换器，"属性里再取属性" EF 无法翻译成 SQL，编译通过但运行期抛错。投影里也别写，先物化再在内存里取 `.Value`。本坑已出现两次（查询投影、`OrderByDescending`） |
+| 显式开事务时必须包在 `Database.CreateExecutionStrategy()` 里 | 连接串开了 `EnableRetryOnFailure`，重试策略不支持用户自开事务，否则运行期抛 `does not support user-initiated transactions` |
 | **布尔/数值列禁止 `.HasDefaultValue(...)`** | EF 靠 CLR 默认值判断"是否赋过值"，配了默认值后 `false` 会被当成未赋值而省略该列，DB 再套默认 `true` —— 想停用却存成启用，而且不报错 |
 | 审计字段一律交给 `AuditSaveChangesInterceptor` | 41 张表上百个写入点，靠人记得填，漏掉的那处就是出事的那处 |
 | 不实现 `IAuditable` 的表（如 `EmployeeZone`），列要 `.HasDefaultValueSql("SYSDATETIME()")` | 否则 EF 会插入 `0001-01-01` 覆盖数据库默认值 |

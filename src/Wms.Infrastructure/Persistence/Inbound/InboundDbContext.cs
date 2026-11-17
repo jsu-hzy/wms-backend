@@ -23,11 +23,15 @@ public sealed class InboundDbContext(DbContextOptions<InboundDbContext> options)
     /// <summary>收货单行。</summary>
     public DbSet<ReceiptOrderLine> ReceiptOrderLines => Set<ReceiptOrderLine>();
 
+    /// <summary>上架任务。</summary>
+    public DbSet<PutawayTask> PutawayTasks => Set<PutawayTask>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
 
         modelBuilder.ApplyConfiguration(new ReceiptOrderConfiguration());
         modelBuilder.ApplyConfiguration(new ReceiptOrderLineConfiguration());
+        modelBuilder.ApplyConfiguration(new PutawayTaskConfiguration());
     }
 }

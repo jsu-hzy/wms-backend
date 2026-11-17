@@ -84,6 +84,18 @@ public static class InboundEndpoints
             })
             .WithSummary("提交质检结果");
 
+        group.MapPost("/receipts/{id:long}/lines/{lineNumber:int}/putaway", async (
+                long id,
+                int lineNumber,
+                long targetLocationId,
+                IReceiptOrderCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.PutawayLineAsync(id, lineNumber, targetLocationId, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("上架：把合格行从收货暂存位移到目标货位（同时写两条库存流水）");
+
         group.MapPost("/receipts/{id:long}/cancel", async (
                 long id,
                 IReceiptOrderCommands commands,

@@ -82,14 +82,18 @@ internal sealed class ReceiptOrderCommands(
         // 当前顺序下最坏情况是"库存有了、单据没存"，重试会命中"标签已存在"而显式报错，
         // 属于可见故障而不是数据污染。
         // TODO(M5)：两个上下文共用同一连接串，后续改成共享 DbTransaction，彻底消除这个窗口。
-        if (request.ReceivedQuantity > 0m)
+        // 入库存的是「实收 - 当场拒收」：破损、短装这类现场就判定不能收的货，
+        // 从来不该进库存。把它们记进库存再靠质检扣掉，"收到过多少"就永远算不清了。
+        var stockableQuantity = request.ReceivedQuantity - request.RejectedQuantity;
+
+        if (stockableQuantity > 0m)
         {
             await _stockWriter.ReceiveInAsync(
                 new ReceiveInRequest(
                     LabelCode: $"{order.ReceiptNo}-{request.LineNumber}",
                     MaterialId: order.GetLine(request.LineNumber).MaterialId,
                     UnitCode: order.GetLine(request.LineNumber).UnitCode,
-                    Quantity: request.ReceivedQuantity,
+                    Quantity: stockableQuantity,
                     WarehouseId: order.WarehouseId,
                     BatchNo: request.BatchNo,
                     ProductionDate: request.ProductionDate,
@@ -122,6 +126,50 @@ internal sealed class ReceiptOrderCommands(
             request.LineNumber,
             Quantity.Of(request.QualifiedQuantity),
             Quantity.Of(request.UnqualifiedQuantity));
+
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task PutawayLineAsync(long id, int lineNumber, long targetLocationId, CancellationToken cancellationToken)
+    {
+        var order = await LoadAsync(id, cancellationToken);
+        var line = order.GetLine(lineNumber);
+
+        var taskNo = $"PA-{order.ReceiptNo}-{lineNumber}";
+
+        // 幂等：同一行只能有一次上架任务。重复调用说明前端重复提交或操作员连点
+        if (await _db.PutawayTasks.AnyAsync(x => x.TaskNo == taskNo, cancellationToken))
+        {
+            throw new DomainException($"第 {lineNumber} 行已有上架任务 {taskNo}，不能重复上架。");
+        }
+
+        // 上架数量 = 待检数量（实收 - 拒收）；不合格的数量不能上架
+        var putawayQuantity = line.ReceivedQuantity.Value - line.RejectedQuantity.Value;
+
+        // 先动库存（库存域自己的事务），再落任务与单据状态
+        var result = await _stockWriter.PutawayAsync(
+            new PutawayStockRequest(
+                LabelCode: $"{order.ReceiptNo}-{lineNumber}",
+                Quantity: putawayQuantity,
+                ToLocationId: targetLocationId,
+                SourceNo: order.ReceiptNo,
+                SourceLineNo: lineNumber),
+            cancellationToken);
+
+        var task = PutawayTask.Create(
+            taskNo,
+            order.Id,
+            result.LabelId,
+            line.MaterialId,
+            Quantity.Of(putawayQuantity),
+            result.FromLocationId);
+
+        // 目标货位就是实际执行位置（推荐位置当前不参与，留字段给后续推荐算法）
+        task.Complete(targetLocationId, operatorId: null, DateTime.Now);
+        _db.PutawayTasks.Add(task);
+
+        // 行状态推进到「已上架」；全部行终结时聚合会自动把单据置为已完成
+        order.MarkLinePutaway(lineNumber);
 
         await _db.SaveChangesAsync(cancellationToken);
     }

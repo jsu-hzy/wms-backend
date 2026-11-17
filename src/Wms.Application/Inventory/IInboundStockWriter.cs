@@ -22,4 +22,13 @@ public interface IInboundStockWriter
     /// <param name="request">入库请求。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     Task<ReceiveInResult> ReceiveInAsync(ReceiveInRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 上架：把货从收货暂存位移到正式货位。
+    ///
+    /// 移库要写**两条**流水（移出为负、移入为正），而不是一条"增量 0"的记录：
+    /// 数据库约束要求流水增量不能为 0，而且"从哪来、到哪去"必须分别可查 ——
+    /// 一条 0 增量的流水既通不过约束，也回答不了货位的去向。
+    /// </summary>
+    Task<PutawayStockResult> PutawayAsync(PutawayStockRequest request, CancellationToken cancellationToken);
 }
