@@ -3,7 +3,7 @@ using Wms.Domain.Common;
 namespace Wms.Domain.Inventory;
 
 /// <summary>
-/// 库存余额：某个「物料 + 仓库 + 货位 + 批次 + 状态」组合下，现在有多少货。
+/// 库存余额：某个「标签 + 货位 + 状态」组合下，现在有多少货。
 ///
 /// ============================================================
 /// 这是整个系统最核心的一个类，也是面试最容易被追问的地方。
@@ -22,41 +22,69 @@ namespace Wms.Domain.Inventory;
 /// 后果是「库存查询」显示 70，「可用库存」也显示 70，
 /// 但实际货架上有 100 —— 业务方会天天问"我的 30 去哪了"。
 /// 正确做法是 OnHand 永远反映物理数量，占用只记在 Allocated 里。
+///
+/// 为什么以 <see cref="LabelId"/> 为身份、而不是"物料 + 批次"？
+/// 因为物理上每托货都是一张标签。同一个物料同一批次可能分成三托、
+/// 放在两个货位、一托待检一托可用。按"物料+批次"为身份，
+/// 这三种情况会被压成一条记录，移库和部分出库就再也说不清了。
 /// </summary>
 public sealed class InventoryBalance : AggregateRoot
 {
-    /// <summary>EF Core 需要有参/无参构造。设为 private 防止业务代码随便 new 一个空库存。</summary>
+    /// <summary>EF Core 需要无参构造。设为 private 防止业务代码随便 new 一个空库存。</summary>
     private InventoryBalance()
     {
     }
 
     private InventoryBalance(
-        string materialCode,
-        string warehouseCode,
-        string locationCode,
+        long labelId,
+        long materialId,
+        long warehouseId,
+        long zoneId,
+        long locationId,
         string? batchNo,
-        InventoryStatus status)
+        InventoryStatus status,
+        DateOnly? expiryDate)
     {
-        MaterialCode = materialCode;
-        WarehouseCode = warehouseCode;
-        LocationCode = locationCode;
+        LabelId = labelId;
+        MaterialId = materialId;
+        WarehouseId = warehouseId;
+        ZoneId = zoneId;
+        LocationId = locationId;
         BatchNo = batchNo;
         Status = status;
+        ExpiryDate = expiryDate;
         OnHand = Quantity.Zero;
         Allocated = Quantity.Zero;
         Frozen = Quantity.Zero;
+        InboundAt = DateTime.Now;
     }
 
-    public string MaterialCode { get; private set; } = string.Empty;
+    /// <summary>标签（LPN）。本项目不允许"无标签库存"，所以它是必填的身份来源。</summary>
+    public long LabelId { get; private set; }
 
-    public string WarehouseCode { get; private set; } = string.Empty;
+    /// <summary>物料。冗余自标签：库存查询是最高频请求，全走 join 性能不可接受。</summary>
+    public long MaterialId { get; private set; }
 
-    public string LocationCode { get; private set; } = string.Empty;
+    /// <summary>仓库。冗余自货位。</summary>
+    public long WarehouseId { get; private set; }
+
+    /// <summary>库区。冗余自货位，库区是作业分派与数据权限的最小单位。</summary>
+    public long ZoneId { get; private set; }
+
+    /// <summary>货位：库存的物理落点。</summary>
+    public long LocationId { get; private set; }
 
     /// <summary>批次号。不管批次的物料为 null。</summary>
     public string? BatchNo { get; private set; }
 
+    /// <summary>库存状态：可用 / 待检 / 冻结 / 在途。</summary>
     public InventoryStatus Status { get; private set; }
+
+    /// <summary>有效期。冗余自标签，FEFO 排序依赖它。</summary>
+    public DateOnly? ExpiryDate { get; private set; }
+
+    /// <summary>上架时间。FIFO 排序依赖它。</summary>
+    public DateTime InboundAt { get; private set; }
 
     /// <summary>现存量：货位上实际有多少。</summary>
     public Quantity OnHand { get; private set; }
@@ -84,19 +112,33 @@ public sealed class InventoryBalance : AggregateRoot
     /// </summary>
     public byte[] RowVersion { get; private set; } = [];
 
-    /// <summary>工厂方法：创建一条新的库存记录。</summary>
+    /// <summary>工厂方法：创建一条新的库存记录（数量为 0，随后由 Increase 写入）。</summary>
     public static InventoryBalance Create(
-        string materialCode,
-        string warehouseCode,
-        string locationCode,
-        string? batchNo,
-        InventoryStatus status = InventoryStatus.Available)
+        long labelId,
+        long materialId,
+        long warehouseId,
+        long zoneId,
+        long locationId,
+        string? batchNo = null,
+        InventoryStatus status = InventoryStatus.Available,
+        DateOnly? expiryDate = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(materialCode);
-        ArgumentException.ThrowIfNullOrWhiteSpace(warehouseCode);
-        ArgumentException.ThrowIfNullOrWhiteSpace(locationCode);
+        if (labelId <= 0)
+        {
+            throw new DomainException("库存必须挂在标签上：本项目不允许无标签库存。");
+        }
 
-        return new InventoryBalance(materialCode, warehouseCode, locationCode, batchNo, status);
+        if (materialId <= 0 || warehouseId <= 0 || zoneId <= 0 || locationId <= 0)
+        {
+            throw new DomainException("库存必须指定物料、仓库、库区与货位。");
+        }
+
+        if (!Enum.IsDefined(status))
+        {
+            throw new DomainException($"库存状态 {(int)status} 不合法，只允许 1~4。");
+        }
+
+        return new InventoryBalance(labelId, materialId, warehouseId, zoneId, locationId, batchNo, status, expiryDate);
     }
 
     /// <summary>
@@ -122,7 +164,7 @@ public sealed class InventoryBalance : AggregateRoot
         if (quantity > Available)
         {
             throw new DomainException(
-                $"库存不足，无法分配。物料 {MaterialCode} 货位 {LocationCode}：" +
+                $"库存不足，无法分配。物料 {MaterialId} 货位 {LocationId}：" +
                 $"可用 {Available}，申请 {quantity}。");
         }
 
@@ -137,7 +179,7 @@ public sealed class InventoryBalance : AggregateRoot
         if (quantity > Allocated)
         {
             throw new DomainException(
-                $"释放数量超过已分配数量。物料 {MaterialCode} 货位 {LocationCode}：" +
+                $"释放数量超过已分配数量。物料 {MaterialId} 货位 {LocationId}：" +
                 $"已分配 {Allocated}，申请释放 {quantity}。");
         }
 
@@ -158,7 +200,7 @@ public sealed class InventoryBalance : AggregateRoot
         if (quantity > Allocated)
         {
             throw new DomainException(
-                $"出库数量超过已分配数量，说明没有走分配流程。物料 {MaterialCode}：" +
+                $"出库数量超过已分配数量，说明没有走分配流程。物料 {MaterialId}：" +
                 $"已分配 {Allocated}，出库 {quantity}。");
         }
 
@@ -177,7 +219,7 @@ public sealed class InventoryBalance : AggregateRoot
         if (quantity > OnHand)
         {
             throw new DomainException(
-                $"扣减数量超过现存量。物料 {MaterialCode} 货位 {LocationCode}：" +
+                $"扣减数量超过现存量。物料 {MaterialId} 货位 {LocationId}：" +
                 $"现存 {OnHand}，扣减 {quantity}。");
         }
 
@@ -201,7 +243,7 @@ public sealed class InventoryBalance : AggregateRoot
         if (newOnHand < 0m)
         {
             throw new DomainException(
-                $"盘点调整后现存量为负数，请先检查数据。物料 {MaterialCode}：" +
+                $"盘点调整后现存量为负数，请先检查数据。物料 {MaterialId}：" +
                 $"现存 {OnHand}，调整 {delta}。");
         }
 

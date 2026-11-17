@@ -9,8 +9,16 @@ namespace Wms.Domain.Tests.Inventory;
 /// </summary>
 public sealed class InventoryBalanceTests
 {
+    // 库存的身份是「标签 + 货位 + 状态」：标签 1、物料 1、仓库 1、库区 2、货位 3。
+    // 用 Id 而不是编码，是因为表结构已定：余额表存的是冗余 Id，不存编码字符串。
     private static InventoryBalance NewBalance(decimal onHand) =>
-        InventoryBalance.Create("MAT-001", "WH-01", "A-01-01", "BATCH-001")
+        InventoryBalance.Create(
+                labelId: 1,
+                materialId: 1,
+                warehouseId: 1,
+                zoneId: 2,
+                locationId: 3,
+                batchNo: "BATCH-001")
             .Also(b => b.Increase(Quantity.Of(onHand)));
 
     [Fact]

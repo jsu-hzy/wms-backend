@@ -7,6 +7,7 @@ using Wms.Application.MasterData;
 using Wms.Infrastructure.Identity;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
 using Wms.Infrastructure.Persistence.Inbound.Queries;
+using Wms.Infrastructure.Persistence.Inventory;
 using Wms.Infrastructure.Persistence.Identity;
 using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Interceptors;
@@ -131,6 +132,30 @@ public static class PersistenceServiceCollectionExtensions
 
         services.AddScoped<IReceiptOrderCommands, ReceiptOrderCommands>();
         services.AddScoped<IReceiptOrderQueries, ReceiptOrderQueries>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// 注册库存域持久化。这是唯一能改库存的上下文，
+    /// 所以它的注册也只在这一个方法里，便于审计"谁拿到了库存写权限"。
+    /// </summary>
+    public static IServiceCollection AddInventoryPersistence(
+        this IServiceCollection services,
+        string connectionString)
+    {
+        services.TryAddScoped<AuditSaveChangesInterceptor>();
+
+        services.AddDbContext<InventoryDbContext>((serviceProvider, options) =>
+        {
+            options.UseSqlServer(connectionString, sql =>
+            {
+                sql.MigrationsHistoryTable("__EFMigrationsHistory_Inventory");
+                sql.EnableRetryOnFailure(maxRetryCount: 3);
+            });
+
+            options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+        });
 
         return services;
     }
