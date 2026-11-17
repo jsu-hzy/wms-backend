@@ -41,7 +41,35 @@ public interface IOutboundStockWriter
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>释放的占用条数。</returns>
     Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 拣货出库：把已占用的库存真正扣掉，并写一条出库流水。
+    ///
+    /// 必须按占用记录扣，不能直接扣余额 —— 那样会绕过"先分配再出库"的保护，
+    /// 把超卖的口子重新打开（<c>InventoryBalance.IssueOut</c> 里也有同样的校验，两层防线）。
+    /// </summary>
+    Task<IssueOutResult> IssueOutAsync(IssueOutRequest request, CancellationToken cancellationToken);
 }
+
+/// <summary>拣货出库请求。</summary>
+/// <param name="MaterialId">物料。</param>
+/// <param name="Quantity">拣货数量。</param>
+/// <param name="SourceNo">来源单号（要料单号）。</param>
+/// <param name="SourceLineNo">来源行号。</param>
+public sealed record IssueOutRequest(
+    long MaterialId,
+    decimal Quantity,
+    string SourceNo,
+    int? SourceLineNo = null);
+
+/// <summary>拣货出库结果。</summary>
+/// <param name="MaterialId">物料。</param>
+/// <param name="IssuedQuantity">实际扣减数量。</param>
+/// <param name="OnHandDecreased">受影响的余额条数。</param>
+public sealed record IssueOutResult(
+    long MaterialId,
+    decimal IssuedQuantity,
+    int OnHandDecreased);
 
 /// <summary>分配请求。</summary>
 /// <param name="MaterialId">物料。</param>

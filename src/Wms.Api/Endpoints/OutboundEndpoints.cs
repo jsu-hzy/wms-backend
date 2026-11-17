@@ -42,6 +42,48 @@ public static class OutboundEndpoints
             })
             .WithSummary("要料单详情");
 
+        group.MapPost("/pick-tasks/{id:long}/claim", async (
+                long id,
+                long operatorId,
+                IPickTaskCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.ClaimAsync(id, operatorId, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("领取拣货任务");
+
+        group.MapPost("/pick-tasks/{id:long}/start", async (
+                long id,
+                IPickTaskCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.StartPickingAsync(id, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("开始拣货（到达货位后）");
+
+        group.MapPost("/pick-tasks/{id:long}/scan", async (
+                long id,
+                decimal quantity,
+                IPickTaskCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.ScanAsync(id, quantity, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("扫码拣货（累加，不超需求）");
+
+        group.MapPost("/pick-tasks/{id:long}/submit", async (
+                long id,
+                IPickTaskCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.SubmitAsync(id, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("提交拣货（扣减库存并写流水）");
+
         group.MapGet("/allocations/orphans", async (
                 IAllocationAdmin admin,
                 CancellationToken cancellationToken) =>

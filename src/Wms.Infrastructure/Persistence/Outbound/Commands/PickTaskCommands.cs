@@ -1,0 +1,68 @@
+using Microsoft.EntityFrameworkCore;
+using Wms.Application.Outbound;
+using Wms.Domain.Common;
+using Wms.Domain.Outbound;
+
+namespace Wms.Infrastructure.Persistence.Outbound.Commands;
+
+/// <summary>
+/// 拣货作业实现。
+///
+/// 顺序原则：**先动库存、后改任务状态**。
+/// 反过来（先提交任务再扣库存）一旦扣减失败，任务已经是"待发货"，
+/// 而货还在货架上，发货环节会凭空少一批货，且没人知道是这一步出的问题。
+/// 当前顺序最坏情况是"库存扣了、任务没提交"——同一批货被拣两次会被
+/// 分配量校验挡住，属于可见故障。
+/// </summary>
+internal sealed class PickTaskCommands(
+    OutboundDbContext db,
+    IOutboundStockWriter stockWriter) : IPickTaskCommands
+{
+    private readonly OutboundDbContext _db = db;
+    private readonly IOutboundStockWriter _stockWriter = stockWriter;
+
+    public async Task ClaimAsync(long id, long operatorId, CancellationToken cancellationToken)
+    {
+        var task = await LoadAsync(id, cancellationToken);
+
+        task.Claim(operatorId);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task StartPickingAsync(long id, CancellationToken cancellationToken)
+    {
+        var task = await LoadAsync(id, cancellationToken);
+
+        task.StartPicking();
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task ScanAsync(long id, decimal quantity, CancellationToken cancellationToken)
+    {
+        var task = await LoadAsync(id, cancellationToken);
+
+        task.Scan(Quantity.Of(quantity));
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task SubmitAsync(long id, CancellationToken cancellationToken)
+    {
+        var task = await LoadAsync(id, cancellationToken);
+
+        // 先按挑出的数量扣库存；扣减失败会抛异常，任务状态保持不变
+        await _stockWriter.IssueOutAsync(
+            new IssueOutRequest(
+                task.MaterialId,
+                task.PickedQuantity.Value,
+                task.RequisitionNo,
+                task.RequisitionOrderLineId is null ? null : (int?)null),
+            cancellationToken);
+
+        task.Submit();
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<PickTask> LoadAsync(long id, CancellationToken cancellationToken) =>
+        await _db.PickTasks.FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
+        ?? throw new DomainException($"拣货任务 {id} 不存在。");
+}

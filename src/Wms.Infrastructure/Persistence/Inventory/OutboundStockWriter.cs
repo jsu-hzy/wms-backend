@@ -119,6 +119,98 @@ internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOut
         });
     }
 
+    public async Task<IssueOutResult> IssueOutAsync(IssueOutRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("拣货数量必须大于 0。");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.SourceNo))
+        {
+            throw new DomainException("拣货出库必须指定来源单号。");
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            // 只认这张单自己的占用记录：别人的份额不能被顺手扣掉
+            var allocations = await inventoryDb.Allocations
+                .Where(x => x.SourceNo == request.SourceNo
+                            && x.Status == AllocationStatus.Active)
+                .OrderBy(x => x.Id)
+                .ToListAsync(cancellationToken);
+
+            var balanceIds = allocations.Select(x => x.BalanceId).Distinct().ToList();
+            var balances = await inventoryDb.Balances
+                .Where(x => balanceIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, cancellationToken);
+
+            var remaining = request.Quantity;
+            var affected = 0;
+
+            foreach (var allocation in allocations)
+            {
+                if (remaining <= 0m)
+                {
+                    break;
+                }
+
+                var unconsumed = allocation.Quantity.Value - allocation.ConsumedQuantity.Value;
+
+                if (unconsumed <= 0m)
+                {
+                    continue;
+                }
+
+                var take = Math.Min(unconsumed, remaining);
+
+                if (!balances.TryGetValue(allocation.BalanceId, out var balance))
+                {
+                    throw new DomainException($"占用记录 {allocation.Id} 指向的余额不存在，数据已损坏。");
+                }
+
+                var before = balance.OnHand.Value;
+
+                // 领域方法同时校验"出库数量 ≤ 已分配"——绕过分配直接出库会在这一层被拦住
+                balance.IssueOut(Quantity.Of(take));
+                allocation.Consume(Quantity.Of(take));
+
+                inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                    labelId: balance.LabelId,
+                    materialId: balance.MaterialId,
+                    warehouseId: balance.WarehouseId,
+                    zoneId: balance.ZoneId,
+                    locationId: balance.LocationId,
+                    moveType: StockMoveType.PickOut,
+                    quantityDelta: -take,
+                    beforeOnHand: before,
+                    sourceType: 2, // 2 = 拣货出库
+                    sourceNo: request.SourceNo,
+                    balanceId: balance.Id,
+                    batchNo: balance.BatchNo,
+                    sourceLineNo: request.SourceLineNo));
+
+                remaining -= take;
+                affected++;
+            }
+
+            if (remaining > 0m)
+            {
+                throw new DomainException(
+                    $"可用占用不足，还差 {remaining}。请先确认库存分配是否已释放或被其它任务消耗。");
+            }
+
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return new IssueOutResult(request.MaterialId, request.Quantity, affected);
+        });
+    }
+
     /// <summary>
     /// 单行分配的核心逻辑：不自己开事务、不 SaveChanges —— 由调用方决定事务边界。
     ///

@@ -192,6 +192,9 @@ public static class PersistenceServiceCollectionExtensions
         // 运维：孤儿占用巡检与按单号释放（跨域只读 + 复用库存释放逻辑）
         services.AddScoped<IAllocationAdmin, AllocationAdmin>();
 
+        // 拣货作业
+        services.AddScoped<IPickTaskCommands, PickTaskCommands>();
+
         return services;
     }
 }
