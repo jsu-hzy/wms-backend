@@ -107,6 +107,43 @@ internal sealed class RequisitionCommands(
             throw;
         }
 
+        // 按「行 × 库区」拆拣货任务：
+        // 一条要料行可能从两个库区的货位各占一部分，而任务单是派给"某个库区的人"的。
+        // 不拆的话，一张任务单会同时出现在两个库区的任务列表里，两边都以为自己该拣全部。
+        var taskCount = 0;
+
+        for (var i = 0; i < results.Count; i++)
+        {
+            var line = order.GetLine(i + 1);
+            var byZone = results[i].Allocations.GroupBy(allocation => allocation.ZoneId);
+            var zoneSeq = 0;
+
+            foreach (var group in byZone)
+            {
+                zoneSeq++;
+                var zoneQuantity = group.Sum(allocation => allocation.Quantity);
+
+                _db.PickTasks.Add(PickTask.Create(
+                    // 任务号带单据 Id + 行号 + 分区序号：既唯一又可读，排查时一眼能定位
+                    taskNo: $"PK{order.Id:D6}{i + 1:D2}{zoneSeq:D2}",
+                    requisitionNo: order.RequisitionNo,
+                    warehouseId: order.WarehouseId,
+                    zoneId: group.Key,
+                    materialId: line.MaterialId,
+                    unitCode: line.UnitCode,
+                    requiredQuantity: Quantity.Of(zoneQuantity),
+                    allocatedQuantity: Quantity.Of(zoneQuantity),
+                    requisitionOrderLineId: line.Id));
+
+                taskCount++;
+            }
+        }
+
+        if (taskCount > 0)
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
         return order.Id;
     }
 
