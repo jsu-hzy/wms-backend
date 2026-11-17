@@ -26,17 +26,24 @@ internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOut
 
         var strategy = inventoryDb.Database.CreateExecutionStrategy();
 
-        return await strategy.ExecuteAsync(async () =>
+        try
         {
-            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+            return await strategy.ExecuteAsync(async () =>
+            {
+                await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
 
-            var result = await AllocateCoreAsync(request, cancellationToken);
+                var result = await AllocateCoreAsync(request, cancellationToken);
 
-            await inventoryDb.SaveChangesAsync(cancellationToken);
-            await scope.CommitAsync(cancellationToken);
+                await inventoryDb.SaveChangesAsync(cancellationToken);
+                await scope.CommitAsync(cancellationToken);
 
-            return result;
-        });
+                return result;
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new DomainException("库存已被其他单据同时占用，本次分配未生效，请刷新后重试。");
+        }
     }
 
     public async Task<IReadOnlyList<AllocateResult>> AllocateBatchAsync(
@@ -50,22 +57,33 @@ internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOut
 
         var strategy = inventoryDb.Database.CreateExecutionStrategy();
 
-        return await strategy.ExecuteAsync(async () =>
+        try
         {
-            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
-
-            var results = new List<AllocateResult>(requests.Count);
-
-            foreach (var request in requests)
+            return await strategy.ExecuteAsync(async () =>
             {
-                results.Add(await AllocateCoreAsync(request, cancellationToken));
-            }
+                await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
 
-            await inventoryDb.SaveChangesAsync(cancellationToken);
-            await scope.CommitAsync(cancellationToken);
+                var results = new List<AllocateResult>(requests.Count);
 
-            return (IReadOnlyList<AllocateResult>)results;
-        });
+                foreach (var request in requests)
+                {
+                    results.Add(await AllocateCoreAsync(request, cancellationToken));
+                }
+
+                await inventoryDb.SaveChangesAsync(cancellationToken);
+                await scope.CommitAsync(cancellationToken);
+
+                return (IReadOnlyList<AllocateResult>)results;
+            });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // 并发扣减时，后提交的事务会因为 RowVersion 不匹配而失败。
+            // 这不是系统故障，而是"你抢的货刚被别人占了"——
+            // 转成业务异常让前端提示"库存已变化，请刷新重试"，
+            // 而不是抛一个 500 让用户以为系统坏了。
+            throw new DomainException("库存已被其他单据同时占用，本次分配未生效，请刷新后重试。");
+        }
     }
 
     public async Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken)
