@@ -79,8 +79,33 @@ internal sealed class RequisitionCommands(
 
         order.MarkAllocated();
 
-        _db.RequisitionOrders.Add(order);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            _db.RequisitionOrders.Add(order);
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            // 补偿：库存已经占成功了，但单据没落库。若不处理，就留下"有占用、无单据"的孤儿占用，
+            // 那批货会一直显示"被占用"，直到有人手工排查。
+            //
+            // 为什么不用分布式事务一步到位？
+            // 两个上下文是不同的 DbConnection，跨连接共享事务要么走 TransactionScope（同库也可能被
+            // 提升为 DTC，运维成本高），要么把库存表塞进出库上下文（破坏域边界）。
+            // 补偿式方案把不一致窗口压缩到"分配成功到 SaveChanges 失败之间"，并且可被
+            // 对账/巡检发现；代价是进程在此刻崩溃时仍可能残留孤儿占用。
+            try
+            {
+                await _stockWriter.ReleaseAsync(order.RequisitionNo, cancellationToken);
+            }
+            catch
+            {
+                // 补偿失败不能让原始异常被覆盖 —— 上层要看到"单据保存失败"这个根因，
+                // 残留的占用会由对账报告暴露出来。
+            }
+
+            throw;
+        }
 
         return order.Id;
     }

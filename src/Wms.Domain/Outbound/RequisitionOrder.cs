@@ -331,6 +331,26 @@ public sealed class RequisitionOrderLine
         }
     }
 
+    /// <summary>
+    /// 标记已拣货。拣货任务提交时由用例调用。
+    /// 一旦标记，这一行就不能再释放占用了 —— 货已经离开货架。
+    /// </summary>
+    public void MarkPicked(Quantity picked)
+    {
+        if (picked.IsZero || picked.IsNegative)
+        {
+            throw new DomainException("拣货数量必须大于 0。");
+        }
+
+        if (picked > RequestedQuantity)
+        {
+            throw new DomainException($"拣货数量 {picked} 超过申请数量 {RequestedQuantity}。");
+        }
+
+        PickedQuantity += picked;
+        Status = RequisitionLineStatus.Picked;
+    }
+
     /// <summary>释放分配：分配量归零，行回到待分配。已拣货的行不允许释放。</summary>
     public void ResetAllocation()
     {
