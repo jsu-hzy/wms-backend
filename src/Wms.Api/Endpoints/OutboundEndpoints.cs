@@ -42,6 +42,28 @@ public static class OutboundEndpoints
             })
             .WithSummary("要料单详情");
 
+        group.MapGet("/allocations/orphans", async (
+                IAllocationAdmin admin,
+                CancellationToken cancellationToken) =>
+            {
+                var orphans = await admin.ListOrphansAsync(cancellationToken);
+
+                // 有孤儿占用返回 200 + 明细：这是"体检结果"，不是服务故障，
+                // 巡检脚本按返回值是否为空决定要不要告警
+                return Results.Ok(orphans);
+            })
+            .WithSummary("列出孤儿占用（有占用、无对应要料单）");
+
+        group.MapPost("/allocations/release", async (
+                string sourceNo,
+                IAllocationAdmin admin,
+                CancellationToken cancellationToken) =>
+            {
+                var released = await admin.ReleaseBySourceNoAsync(sourceNo, cancellationToken);
+                return Results.Ok(new { sourceNo, released });
+            })
+            .WithSummary("按来源单号释放占用（清理孤儿数据用）");
+
         return app;
     }
 }
