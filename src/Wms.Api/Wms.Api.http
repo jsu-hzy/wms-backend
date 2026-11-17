@@ -1,6 +1,41 @@
-@Wms.Api_HostAddress = http://localhost:5117
+@host = http://localhost:5180
 
-GET {{Wms.Api_HostAddress}}/weatherforecast/
+### 健康检查
+GET {{host}}/health
 Accept: application/json
 
-###
+### 状态机演示：完整走一遍（第 4 步会被拒绝，因为 6+6 超过需求 10）
+POST {{host}}/api/v1/demo/pick-task/flow
+Content-Type: application/json
+
+{
+  "requiredQty": 10,
+  "actions": ["claim", "start", "scan:6", "scan:6", "submit"]
+}
+
+### 状态机演示：非法迁移（四步全失败）
+POST {{host}}/api/v1/demo/pick-task/flow
+Content-Type: application/json
+
+{
+  "requiredQty": 10,
+  "actions": ["start", "claim", "claim", "submit"]
+}
+
+### 状态机演示：正常拣完
+POST {{host}}/api/v1/demo/pick-task/flow
+Content-Type: application/json
+
+{
+  "requiredQty": 10,
+  "actions": ["claim", "start", "scan:4", "scan:6", "submit"]
+}
+
+### 状态机演示：未拣货就提交（应被拒绝）
+POST {{host}}/api/v1/demo/pick-task/flow
+Content-Type: application/json
+
+{
+  "requiredQty": 10,
+  "actions": ["claim", "start", "submit"]
+}

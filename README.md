@@ -2,7 +2,31 @@
 
 制造业仓库管理系统，ASP.NET Core + EF Core + SQL Server，前后端分离。
 
-**当前进度**：阶段三（骨架 + 领域层）。业务与技术方案见 `docs/`。
+**当前进度**：骨架与领域层已完成并验证；业务功能（入库/出库/盘点）尚未开始，等 S2 建表。
+
+---
+
+## 零、用 AI 助手接手前（重要）
+
+项目里有一份 **`AGENTS.md`**，是给 AI 编码助手的交接契约，包含环境规则、架构铁律、
+技术选型、代码规范、禁止事项。
+
+**接手时第一句话就让它读这个文件**，例如：
+
+```
+先读 E:\04-Projects\WmsBackend\AGENTS.md，然后告诉我当前进度和下一步该做什么
+```
+
+不读它的后果很具体：接手方会按通用习惯用 AutoMapper、把业务写在 Controller 里、
+或者为了"跑通"去降 `TargetFramework` —— 这些都是已经明确排除的方案。
+
+交接三件套状态：
+
+| 项 | 状态 |
+|---|---|
+| 版本控制 | 已 `git init`，首次提交 `a62d4e8`，改坏了能回滚 |
+| 环境 | .NET 10 已加入用户 PATH，`dotnet --version` 应为 `10.0.404` |
+| 契约 | `AGENTS.md`（给 AI）+ `docs/03`（给人） |
 
 ---
 
@@ -15,20 +39,23 @@
 | Redis | 已安装并运行 | 阶段五才会用到 |
 | Node.js | v22 | 前端阶段用 |
 
-> 因为 SDK 装在 D 盘而不是默认位置，直接敲 `dotnet` 会用到 C 盘那个旧版本（SDK 9）。
-> 下面所有命令都用完整路径 `D:\01-DevEnv\dotnet10\dotnet.exe`。
+> SDK 装在 D 盘而不是默认位置。**已把它加到用户 PATH 最前面**，所以新开的终端里
+> 直接敲 `dotnet` 就是 10.0.404。
+> 如果 `dotnet --version` 仍显示 9.x，说明终端是旧会话（PATH 改动只对新进程生效），
+> 重开终端即可；或用完整路径 `D:\01-DevEnv\dotnet10\dotnet.exe`。
 
-### 如果想让 `dotnet` 命令直接指向 10.0（可选，一次配置长期有效）
+### PATH 是怎么配的（如需回滚或换机器）
 
 ```powershell
-# 把 D 盘 dotnet 加到当前用户 PATH 的最前面
-$env:Path = "D:\01-DevEnv\dotnet10;" + $env:Path
-[Environment]::SetEnvironmentVariable("Path", "D:\01-DevEnv\dotnet10;" + [Environment]::GetEnvironmentVariable("Path","User"), "User")
+# 查看当前用户 PATH 开头
+[Environment]::GetEnvironmentVariable("Path","User")
+
+# 回滚：从用户 PATH 里去掉 D:\01-DevEnv\dotnet10
+$p = [Environment]::GetEnvironmentVariable("Path","User")
+[Environment]::SetEnvironmentVariable("Path", ($p -replace [regex]::Escape("D:\01-DevEnv\dotnet10;"), ""), "User")
 ```
 
-改完**要重开终端**才生效。验证：`dotnet --version` 应输出 `10.0.404`。
-
-> 注意：不要设 `DOTNET_ROOT`。设了会让 C 盘那些 net8/net9 的老项目找不到运行时。
+> 注意：**不要设 `DOTNET_ROOT`**。设了会让 C 盘那些 net8/net9 的老项目找不到运行时。
 
 ---
 
