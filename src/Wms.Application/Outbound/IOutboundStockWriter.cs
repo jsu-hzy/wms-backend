@@ -1,0 +1,71 @@
+namespace Wms.Application.Outbound;
+
+/// <summary>
+/// 出库专用的库存写入口。
+///
+/// 与入库的 <c>IInboundStockWriter</c> 是对称设计：出库域拿不到库存 DbContext，
+/// 想占用、扣减库存只能通过这里。三个方法对应出库链路的三个动库存时刻：
+/// 分配（只加 Allocated）、拣货（OnHand 与 Allocated 同减）、发货转在途（换仓库）。
+///
+/// 为什么不合到 IInboundStockWriter 里做成一个"库存操作接口"？
+/// 因为合并后，入库代码就能调用"拣货出库"这种完全没有语义的方法；
+/// 拆开之后，每个域在有编译期约束的情况下只能做自己该做的事。
+/// </summary>
+public interface IOutboundStockWriter
+{
+    /// <summary>
+    /// 分配库存：在展开的可用余额里锁定数量，并登记占用记录。
+    /// 分配不到足够数量时抛出业务异常，不会"部分成功"。
+    /// </summary>
+    Task<AllocateResult> AllocateAsync(AllocateRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 一次分配多行（同一张要料单的所有明细）。
+    ///
+    /// 为什么必须批量，而不是在用例里逐行调 <see cref="AllocateAsync"/>？
+    /// 因为逐行调用会产生多个独立事务：第 3 行分不到货时，前两行已经 commit，
+    /// 库存被占着但单据不存在 —— 只能人工释放。
+    /// 批量分配把所有行放进同一个事务，要么全成功，要么全回滚。
+    /// </summary>
+    Task<IReadOnlyList<AllocateResult>> AllocateBatchAsync(
+        IReadOnlyList<AllocateRequest> requests,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>分配请求。</summary>
+/// <param name="MaterialId">物料。</param>
+/// <param name="WarehouseId">发货仓库。</param>
+/// <param name="Quantity">需要分配的数量。</param>
+/// <param name="SourceNo">来源单号（要料单号）。</param>
+/// <param name="SourceLineNo">来源行号。</param>
+public sealed record AllocateRequest(
+    long MaterialId,
+    long WarehouseId,
+    decimal Quantity,
+    string SourceNo,
+    int? SourceLineNo = null);
+
+/// <summary>
+/// 分配结果。
+/// <see cref="Allocations"/> 记录拆到了哪几条余额上（可能跨货位/跨标签）。
+/// </summary>
+/// <param name="MaterialId">物料。</param>
+/// <param name="TotalAllocated">分配总量。</param>
+/// <param name="Allocations">逐条占用明细。</param>
+public sealed record AllocateResult(
+    long MaterialId,
+    decimal TotalAllocated,
+    IReadOnlyList<AllocationLine> Allocations);
+
+/// <summary>一条占用明细。</summary>
+/// <param name="BalanceId">余额。</param>
+/// <param name="LabelId">标签。</param>
+/// <param name="LocationId">货位。</param>
+/// <param name="ZoneId">库区（任务单按库区分派）。</param>
+/// <param name="Quantity">占用数量。</param>
+public sealed record AllocationLine(
+    long BalanceId,
+    long LabelId,
+    long LocationId,
+    long ZoneId,
+    decimal Quantity);

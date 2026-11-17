@@ -16,10 +16,18 @@ public sealed class OutboundDbContext(DbContextOptions<OutboundDbContext> option
     /// <summary>拣货任务单。</summary>
     public DbSet<PickTask> PickTasks => Set<PickTask>();
 
+    /// <summary>要料单。</summary>
+    public DbSet<RequisitionOrder> RequisitionOrders => Set<RequisitionOrder>();
+
+    /// <summary>要料单行。</summary>
+    public DbSet<RequisitionOrderLine> RequisitionOrderLines => Set<RequisitionOrderLine>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
 
         modelBuilder.ApplyConfiguration(new PickTaskConfiguration());
+        modelBuilder.ApplyConfiguration(new RequisitionOrderConfiguration());
+        modelBuilder.ApplyConfiguration(new RequisitionOrderLineConfiguration());
     }
 }

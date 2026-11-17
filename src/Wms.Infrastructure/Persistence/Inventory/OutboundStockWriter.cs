@@ -1,0 +1,145 @@
+using Microsoft.EntityFrameworkCore;
+using Wms.Application.Outbound;
+using Wms.Domain.Common;
+using Wms.Domain.Inventory;
+
+namespace Wms.Infrastructure.Persistence.Inventory;
+
+/// <summary>
+/// 出库的库存记账实现（当前只有分配）。
+///
+/// 分配是"只加 Allocated、不动 OnHand"的操作：物理货还在货架上，只是承诺给某张单了。
+/// 这也是为什么分配**不写流水** —— 流水记录的是数量变动，而分配没让任何货位上的货变多变少。
+///
+/// 为什么提供批量分配？一张要料单有三行，逐行分配就是三个事务：
+/// 第三行分不到货时，前两行已经 commit，库存被占着而单据没成立，只能人工释放。
+/// 批量把多行放进同一事务，全成功或全回滚。
+/// </summary>
+internal sealed class OutboundStockWriter(InventoryDbContext inventoryDb) : IOutboundStockWriter
+{
+    public async Task<AllocateResult> AllocateAsync(AllocateRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("分配数量必须大于 0。");
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            var result = await AllocateCoreAsync(request, cancellationToken);
+
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return result;
+        });
+    }
+
+    public async Task<IReadOnlyList<AllocateResult>> AllocateBatchAsync(
+        IReadOnlyList<AllocateRequest> requests,
+        CancellationToken cancellationToken)
+    {
+        if (requests.Count == 0)
+        {
+            return [];
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            var results = new List<AllocateResult>(requests.Count);
+
+            foreach (var request in requests)
+            {
+                results.Add(await AllocateCoreAsync(request, cancellationToken));
+            }
+
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return (IReadOnlyList<AllocateResult>)results;
+        });
+    }
+
+    /// <summary>
+    /// 单行分配的核心逻辑：不自己开事务、不 SaveChanges —— 由调用方决定事务边界。
+    ///
+    /// 分配策略是 FIFO（按入库时间升序）：先进来的货先出，减少呆滞。
+    /// 只挑「可用」状态的余额 —— 待检、冻结的货不能承诺给任何人。
+    /// </summary>
+    private async Task<AllocateResult> AllocateCoreAsync(AllocateRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("分配数量必须大于 0。");
+        }
+
+        var candidates = await inventoryDb.Balances
+            .Where(x => x.MaterialId == request.MaterialId
+                        && x.WarehouseId == request.WarehouseId
+                        && x.Status == InventoryStatus.Available)
+            .OrderBy(x => x.InboundAt)
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        var remaining = request.Quantity;
+        var allocations = new List<AllocationLine>();
+
+        foreach (var balance in candidates)
+        {
+            if (remaining <= 0m)
+            {
+                break;
+            }
+
+            var available = balance.Available.Value;
+
+            if (available <= 0m)
+            {
+                continue;
+            }
+
+            var take = Math.Min(available, remaining);
+
+            // 领域方法自己再校验一次可用量（防并发漏算）
+            balance.Allocate(Quantity.Of(take));
+
+            var allocation = InventoryAllocation.Create(
+                balance.Id,
+                balance.LabelId,
+                Quantity.Of(take),
+                AllocationSourceType.PickTask,
+                request.SourceNo,
+                request.SourceLineNo);
+
+            inventoryDb.Allocations.Add(allocation);
+
+            allocations.Add(new AllocationLine(
+                balance.Id,
+                balance.LabelId,
+                balance.LocationId,
+                balance.ZoneId,
+                take));
+
+            remaining -= take;
+        }
+
+        if (remaining > 0m)
+        {
+            // 分配不到就整单失败，不允许"部分分配"悄悄通过：
+            // 计划员看到"已分配"会以为货齐了，缺的那部分就再没人跟。
+            throw new DomainException(
+                $"物料 {request.MaterialId} 在仓库 {request.WarehouseId} 的可用库存不足，" +
+                $"还差 {remaining}（需要 {request.Quantity}）。");
+        }
+
+        return new AllocateResult(request.MaterialId, request.Quantity, allocations);
+    }
+}

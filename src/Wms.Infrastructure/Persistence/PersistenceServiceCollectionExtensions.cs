@@ -5,6 +5,8 @@ using Wms.Application.Identity;
 using Wms.Application.Inbound;
 using Wms.Application.Inventory;
 using Wms.Application.MasterData;
+using Wms.Application.Outbound;
+using Wms.Infrastructure.Persistence.Outbound.Commands;
 using Wms.Infrastructure.Identity;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
 using Wms.Infrastructure.Persistence.Inbound.Queries;
@@ -165,6 +167,9 @@ public static class PersistenceServiceCollectionExtensions
         // 对账：接口与后台 Job 复用同一实现，避免两套口径
         services.AddScoped<IInventoryReconciliation, InventoryReconciliation>();
 
+        // 出库专用的库存写入口
+        services.AddScoped<IOutboundStockWriter, OutboundStockWriter>();
+
         return services;
     }
 
@@ -181,6 +186,8 @@ public static class PersistenceServiceCollectionExtensions
                 sql.EnableRetryOnFailure(maxRetryCount: 3);
             });
         });
+
+        services.AddScoped<IRequisitionCommands, RequisitionCommands>();
 
         return services;
     }

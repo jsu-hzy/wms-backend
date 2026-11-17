@@ -204,6 +204,27 @@ app.MapInboundEndpoints();
 
 app.MapInventoryEndpoints();
 
+// 出库写操作要求 outbound.pick.claim 权限点
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/outbound")
+               && !HttpMethods.IsGet(context.Request.Method)
+               && !HttpMethods.IsHead(context.Request.Method),
+    branch => branch.Use(async (context, next) =>
+    {
+        var granted = context.User.FindAll(PermissionEndpointExtensions.PermissionClaimType)
+            .Any(claim => claim.Value == "outbound.pick.claim");
+
+        if (!granted)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        await next();
+    }));
+
+app.MapOutboundEndpoints();
+
 app.MapMasterDataEndpoints();
 
 app.Run();

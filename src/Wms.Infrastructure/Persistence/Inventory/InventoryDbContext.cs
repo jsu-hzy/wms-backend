@@ -26,6 +26,9 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     /// <summary>库存流水（只增不改）。</summary>
     public DbSet<InventoryTransaction> Transactions => Set<InventoryTransaction>();
 
+    /// <summary>库存占用记录。</summary>
+    public DbSet<InventoryAllocation> Allocations => Set<InventoryAllocation>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -33,5 +36,6 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         modelBuilder.ApplyConfiguration(new LabelConfiguration());
         modelBuilder.ApplyConfiguration(new InventoryBalanceConfiguration());
         modelBuilder.ApplyConfiguration(new InventoryTransactionConfiguration());
+        modelBuilder.ApplyConfiguration(new InventoryAllocationConfiguration());
     }
 }

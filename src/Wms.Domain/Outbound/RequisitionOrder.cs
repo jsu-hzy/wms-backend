@@ -1,0 +1,308 @@
+using Wms.Domain.Common;
+
+namespace Wms.Domain.Outbound;
+
+/// <summary>
+/// 要料单状态。注意与 <see cref="PickTaskStatus"/> **不是同一套**：
+/// 要料单的 1 是"新建"，任务单的 1 是"待领取"。
+/// 同一个数字两种含义，是实习项目里真实踩过的坑，所以各自独立定义。
+/// </summary>
+public enum RequisitionOrderStatus : byte
+{
+    /// <summary>新建：还没分配库存。</summary>
+    Created = 1,
+
+    /// <summary>已分配：库存已锁定，任务单已生成。</summary>
+    Allocated = 2,
+
+    /// <summary>拣货中。</summary>
+    Picking = 3,
+
+    /// <summary>待发货。</summary>
+    ToShip = 4,
+
+    /// <summary>待接收。</summary>
+    ToReceive = 5,
+
+    /// <summary>部分接收。</summary>
+    PartiallyReceived = 6,
+
+    /// <summary>已完成。</summary>
+    Completed = 7
+}
+
+/// <summary>要料优先级。数字小的先锁定库存。</summary>
+public enum RequisitionPriority : byte
+{
+    /// <summary>紧急。</summary>
+    Urgent = 1,
+
+    /// <summary>普通。</summary>
+    Normal = 2,
+
+    /// <summary>低。</summary>
+    Low = 3
+}
+
+/// <summary>要料单行状态。</summary>
+public enum RequisitionLineStatus : byte
+{
+    /// <summary>待分配。</summary>
+    WaitAllocate = 1,
+
+    /// <summary>已分配。</summary>
+    Allocated = 2,
+
+    /// <summary>已拣货。</summary>
+    Picked = 3,
+
+    /// <summary>已接收。</summary>
+    Received = 4
+}
+
+/// <summary>
+/// 要料单（聚合根）：生产现场向仓库要料。
+///
+/// 为什么"分配"这个动作必须在单据上留下痕迹？
+/// 因为分配就是承诺——系统承诺这批货留给这张单。
+/// 如果只在库存表上把 Allocated 加上去，出问题时无法回答
+/// "这 30 个是谁占的、能不能释放"，只能靠人工翻日志。
+/// </summary>
+public sealed class RequisitionOrder : AuditedEntity
+{
+    private readonly List<RequisitionOrderLine> _lines = [];
+
+    /// <summary>要料单号，全局唯一。</summary>
+    public string RequisitionNo { get; private set; } = string.Empty;
+
+    /// <summary>发货仓库。</summary>
+    public long WarehouseId { get; private set; }
+
+    /// <summary>需求部门（车间/产线）。</summary>
+    public string? RequesterDept { get; private set; }
+
+    /// <summary>申请人。</summary>
+    public string? RequesterName { get; private set; }
+
+    /// <summary>需求日期。先到先锁定库存。</summary>
+    public DateOnly? RequiredDate { get; private set; }
+
+    /// <summary>优先级。</summary>
+    public RequisitionPriority Priority { get; private set; } = RequisitionPriority.Normal;
+
+    /// <summary>单据状态。</summary>
+    public RequisitionOrderStatus Status { get; private set; } = RequisitionOrderStatus.Created;
+
+    /// <summary>申请数量合计（由行汇总）。</summary>
+    public Quantity TotalRequestedQuantity { get; private set; }
+
+    /// <summary>备注。</summary>
+    public string? Remark { get; private set; }
+
+    /// <summary>明细行。</summary>
+    public IReadOnlyCollection<RequisitionOrderLine> Lines => _lines;
+
+    public static RequisitionOrder Create(
+        string requisitionNo,
+        long warehouseId,
+        string? requesterDept = null,
+        string? requesterName = null,
+        DateOnly? requiredDate = null,
+        RequisitionPriority priority = RequisitionPriority.Normal,
+        string? remark = null)
+    {
+        if (string.IsNullOrWhiteSpace(requisitionNo))
+        {
+            throw new DomainException("要料单号不能为空。");
+        }
+
+        if (warehouseId <= 0)
+        {
+            throw new DomainException("要料单必须指定发货仓库。");
+        }
+
+        if (!Enum.IsDefined(priority))
+        {
+            throw new DomainException($"优先级 {(byte)priority} 不合法，只允许 1~3。");
+        }
+
+        return new RequisitionOrder
+        {
+            RequisitionNo = requisitionNo.Trim(),
+            WarehouseId = warehouseId,
+            RequesterDept = string.IsNullOrWhiteSpace(requesterDept) ? null : requesterDept.Trim(),
+            RequesterName = string.IsNullOrWhiteSpace(requesterName) ? null : requesterName.Trim(),
+            RequiredDate = requiredDate,
+            Priority = priority,
+            Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim(),
+            Status = RequisitionOrderStatus.Created
+        };
+    }
+
+    /// <summary>加明细行。行号自增，汇总同步。</summary>
+    public RequisitionOrderLine AddLine(long materialId, string unitCode, Quantity requestedQuantity, string? remark = null)
+    {
+        if (Status != RequisitionOrderStatus.Created)
+        {
+            throw new DomainException($"单据已处于 {Status}，不能再加行。");
+        }
+
+        var line = RequisitionOrderLine.Create(Id, _lines.Count + 1, materialId, unitCode, requestedQuantity, remark);
+        _lines.Add(line);
+        TotalRequestedQuantity += requestedQuantity;
+
+        return line;
+    }
+
+    /// <summary>按行号取行。</summary>
+    public RequisitionOrderLine GetLine(int lineNumber) =>
+        _lines.FirstOrDefault(line => line.LineNumber == lineNumber)
+        ?? throw new DomainException($"要料单 {RequisitionNo} 没有第 {lineNumber} 行。");
+
+    /// <summary>
+    /// 标记已分配：库存已锁定、任务单已生成。
+    ///
+    /// 只有"每条行都分配到了货"才允许推进 —— 部分分配到一半的单据若标成已分配，
+    /// 计划员会以为货齐了，实际缺的那部分永远不会再被跟进。
+    /// </summary>
+    public void MarkAllocated()
+    {
+        if (Status != RequisitionOrderStatus.Created)
+        {
+            throw new DomainException($"单据当前为 {Status}，只有新建状态可以分配。");
+        }
+
+        if (_lines.Count == 0)
+        {
+            throw new DomainException("没有明细行的要料单不能分配。");
+        }
+
+        var unallocated = _lines.Where(line => line.AllocatedQuantity.IsZero).ToList();
+
+        if (unallocated.Count > 0)
+        {
+            throw new DomainException(
+                $"以下行没有分配到库存，不能标记单据已分配：第 {string.Join("、", unallocated.Select(x => x.LineNumber))} 行。");
+        }
+
+        Status = RequisitionOrderStatus.Allocated;
+    }
+
+    /// <summary>
+    /// 登记某一行的分配结果（由库存域分配成功后回写）。
+    ///
+    /// 这里**不**推进单据状态：状态迁移只由 <see cref="MarkAllocated"/> 负责。
+    /// 两处都能改状态的话，调用顺序不同就会得到不同结果（曾经因此抛过
+    /// "单据当前为 Allocated，只有新建状态可以分配"）—— 状态迁移必须只有一个入口。
+    /// </summary>
+    public void RecordAllocation(int lineNumber, Quantity allocated) =>
+        GetLine(lineNumber).RecordAllocation(allocated);
+}
+
+/// <summary>
+/// 要料单行。行不独立于单据存在，所以只能由单据创建、经单据回写分配结果。
+/// </summary>
+public sealed class RequisitionOrderLine
+{
+    /// <summary>主键。</summary>
+    public long Id { get; private set; }
+
+    /// <summary>所属要料单。</summary>
+    public long RequisitionOrderId { get; private set; }
+
+    /// <summary>行号，从 1 开始。</summary>
+    public int LineNumber { get; private set; }
+
+    /// <summary>物料。</summary>
+    public long MaterialId { get; private set; }
+
+    /// <summary>单位。</summary>
+    public string UnitCode { get; private set; } = string.Empty;
+
+    /// <summary>申请数量。</summary>
+    public Quantity RequestedQuantity { get; private set; }
+
+    /// <summary>已分配数量。</summary>
+    public Quantity AllocatedQuantity { get; private set; }
+
+    /// <summary>已拣数量。</summary>
+    public Quantity PickedQuantity { get; private set; }
+
+    /// <summary>已接收数量。</summary>
+    public Quantity ReceivedQuantity { get; private set; }
+
+    /// <summary>需求日期。</summary>
+    public DateOnly? RequiredDate { get; private set; }
+
+    /// <summary>行状态。</summary>
+    public RequisitionLineStatus Status { get; private set; } = RequisitionLineStatus.WaitAllocate;
+
+    /// <summary>备注。</summary>
+    public string? Remark { get; private set; }
+
+    /// <summary>创建时间（数据库默认值生成）。</summary>
+    public DateTime CreatedAt { get; private set; }
+
+    /// <summary>并发令牌。</summary>
+    public byte[] RowVersion { get; private set; } = [];
+
+    internal static RequisitionOrderLine Create(
+        long requisitionOrderId,
+        int lineNumber,
+        long materialId,
+        string unitCode,
+        Quantity requestedQuantity,
+        string? remark)
+    {
+        if (materialId <= 0)
+        {
+            throw new DomainException("要料行必须指定物料。");
+        }
+
+        if (string.IsNullOrWhiteSpace(unitCode))
+        {
+            throw new DomainException("要料行必须指定单位。");
+        }
+
+        if (requestedQuantity.IsZero || requestedQuantity.IsNegative)
+        {
+            throw new DomainException("申请数量必须大于 0。");
+        }
+
+        return new RequisitionOrderLine
+        {
+            RequisitionOrderId = requisitionOrderId,
+            LineNumber = lineNumber,
+            MaterialId = materialId,
+            UnitCode = unitCode.Trim(),
+            RequestedQuantity = requestedQuantity,
+            Status = RequisitionLineStatus.WaitAllocate,
+            Remark = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim()
+        };
+    }
+
+    /// <summary>
+    /// 回写分配结果。分配量必须 &gt; 0 且不超过申请量 ——
+    /// 超过申请量意味着系统替客户多占了别人的货。
+    /// </summary>
+    public void RecordAllocation(Quantity allocated)
+    {
+        if (allocated.IsZero || allocated.IsNegative)
+        {
+            throw new DomainException("分配数量必须大于 0。");
+        }
+
+        if (AllocatedQuantity + allocated > RequestedQuantity)
+        {
+            throw new DomainException(
+                $"分配数量超过申请数量。申请 {RequestedQuantity}，已分配 {AllocatedQuantity}，本次 {allocated}。");
+        }
+
+        AllocatedQuantity += allocated;
+
+        if (AllocatedQuantity >= RequestedQuantity)
+        {
+            Status = RequisitionLineStatus.Allocated;
+        }
+    }
+}
