@@ -35,6 +35,7 @@ builder.Services.AddMasterDataPersistence(connectionString);
 builder.Services.AddIdentityPersistence(connectionString);
 builder.Services.AddInboundPersistence(connectionString);
 builder.Services.AddInventoryPersistence(connectionString);
+builder.Services.AddOutboundPersistence(connectionString);
 
 // ── 认证与授权 ────────────────────────────────────────────────
 // 必须在 AddMasterDataPersistence 之后注册：它内部的 TryAdd 会先占位，

@@ -43,10 +43,12 @@ public static class DemoEndpoints
             task = PickTask.Create(
                 taskNo: "PICK-DEMO-0001",
                 requisitionNo: "REQ-DEMO-0001",
-                materialCode: "MAT-DEMO",
-                zoneId: 1,
-                requiredQty: Quantity.Of(request.RequiredQty),
-                allocatedQty: Quantity.Of(request.RequiredQty));
+                warehouseId: 1,
+                zoneId: 2,
+                materialId: 1,
+                unitCode: "KG",
+                requiredQuantity: Quantity.Of(request.RequiredQty),
+                allocatedQuantity: Quantity.Of(request.RequiredQty));
         }
         catch (DomainException ex)
         {
@@ -67,7 +69,7 @@ public static class DemoEndpoints
                     Action: action,
                     Success: true,
                     Status: task.Status.ToString(),
-                    PickedQty: task.PickedQty.Value,
+                    PickedQty: task.PickedQuantity.Value,
                     Message: null));
             }
             catch (DomainException ex)
@@ -78,7 +80,7 @@ public static class DemoEndpoints
                     Action: action,
                     Success: false,
                     Status: task.Status.ToString(),
-                    PickedQty: task.PickedQty.Value,
+                    PickedQty: task.PickedQuantity.Value,
                     Message: ex.Message));
             }
         }
@@ -86,7 +88,7 @@ public static class DemoEndpoints
         return Results.Ok(new PickTaskFlowResponse(
             InitialStatus: initialStatus,
             FinalStatus: task.Status.ToString(),
-            PickedQty: task.PickedQty.Value,
+            PickedQty: task.PickedQuantity.Value,
             Steps: steps));
     }
 
@@ -102,7 +104,7 @@ public static class DemoEndpoints
         switch (verb)
         {
             case "claim":
-                task.Claim("demo-user");
+                task.Claim(operatorId: 1);
                 break;
 
             case "start":

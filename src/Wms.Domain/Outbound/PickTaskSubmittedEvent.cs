@@ -15,8 +15,8 @@ namespace Wms.Domain.Outbound;
 public sealed record PickTaskSubmittedEvent(
     long PickTaskId,
     string TaskNo,
-    string MaterialCode,
-    decimal PickedQty) : IDomainEvent
+    long MaterialId,
+    decimal PickedQuantity) : IDomainEvent
 {
     public DateTimeOffset OccurredAt { get; } = DateTimeOffset.UtcNow;
 }
