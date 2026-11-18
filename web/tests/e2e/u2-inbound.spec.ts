@@ -1,4 +1,20 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
+
+/**
+ * 选中下拉里的第一项。
+ *
+ * 为什么要这么绕？Element Plus 关闭下拉时只是隐藏 popper，DOM 里的选项还在。
+ * 用 page.locator('.el-select-dropdown__item:visible').first() 会匹配到上一个
+ * 正在关闭的下拉，表现为"点了没反应 / element is not visible"（真实踩过）。
+ * 所以先限定在当前可见的 popper 容器内，再确认它确实关掉了。
+ */
+async function pickFirstOption(page: Page, select: Locator): Promise<void> {
+  await select.click();
+  const dropdown = page.locator('.el-select-dropdown:visible').last();
+  await expect(dropdown).toBeVisible();
+  await dropdown.locator('.el-select-dropdown__item').first().click();
+  await expect(dropdown).toBeHidden();
+}
 
 /**
  * U2 入库作业：列表 → 详情 → 下一步按钮按行状态出现。
@@ -47,12 +63,10 @@ test('界面建收货单：采购必须选供应商，建单后进入待收货',
   await dialog.locator('input').first().fill(receiptNo);
 
   // 供应商：采购收货必填，不选会被前端拦住
-  await dialog.locator('.el-form-item', { hasText: '供应商' }).locator('.el-select').click();
-  await page.locator('.el-select-dropdown__item:visible').first().click();
+  await pickFirstOption(page, dialog.locator('.el-form-item', { hasText: '供应商' }).locator('.el-select'));
 
   // 物料
-  await dialog.locator('.wms-lines-editor .el-select').first().click();
-  await page.locator('.el-select-dropdown__item:visible').first().click();
+  await pickFirstOption(page, dialog.locator('.wms-lines-editor .el-select').first());
 
   const quantity = dialog.locator('.wms-line .el-input-number input').first();
   await quantity.fill('2');
