@@ -48,6 +48,12 @@ const routes: RouteRecordRaw[] = [
         name: 'receipt-detail',
         component: () => import('@/views/inbound/ReceiptDetail.vue'),
         meta: { title: '收货单详情', permission: 'inbound.view' }
+      },
+      {
+        path: 'outbound/pick-tasks',
+        name: 'pick-tasks',
+        component: () => import('@/views/outbound/PickTaskList.vue'),
+        meta: { title: '拣货任务', permission: 'outbound.pick.claim' }
       }
     ]
   },

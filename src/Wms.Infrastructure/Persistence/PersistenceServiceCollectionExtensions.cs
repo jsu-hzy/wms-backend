@@ -8,6 +8,7 @@ using Wms.Application.MasterData;
 using Wms.Application.Outbound;
 using Wms.Application.Reports;
 using Wms.Infrastructure.Persistence.Outbound.Commands;
+using Wms.Infrastructure.Persistence.Outbound.Queries;
 using Wms.Infrastructure.Persistence.Reports;
 using Wms.Infrastructure.Identity;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
@@ -202,6 +203,9 @@ public static class PersistenceServiceCollectionExtensions
 
         // 拣货作业
         services.AddScoped<IPickTaskCommands, PickTaskCommands>();
+
+        // 出库读模型（要料单列表 / 拣货任务列表）
+        services.AddScoped<IOutboundQueries, OutboundQueries>();
 
         return services;
     }

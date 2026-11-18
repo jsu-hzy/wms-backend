@@ -50,6 +50,31 @@ public sealed record RequisitionDto(
     decimal TotalRequestedQuantity,
     IReadOnlyList<RequisitionLineDto> Lines);
 
+/// <summary>拣货任务对外形状。</summary>
+/// <param name="Id">主键。</param>
+/// <param name="TaskNo">任务号。</param>
+/// <param name="RequisitionNo">来源要料单号。</param>
+/// <param name="ZoneId">负责库区。</param>
+/// <param name="MaterialId">物料。</param>
+/// <param name="UnitCode">单位。</param>
+/// <param name="RequiredQuantity">需求数量。</param>
+/// <param name="AllocatedQuantity">已分配数量。</param>
+/// <param name="PickedQuantity">已拣数量。</param>
+/// <param name="Status">状态（1 待领取 2 待拣货 3 拣货中 4 待发货 5 已取消）。</param>
+/// <param name="OperatorId">领取人。</param>
+public sealed record PickTaskDto(
+    long Id,
+    string TaskNo,
+    string RequisitionNo,
+    long ZoneId,
+    long MaterialId,
+    string UnitCode,
+    decimal RequiredQuantity,
+    decimal AllocatedQuantity,
+    decimal PickedQuantity,
+    byte Status,
+    long? OperatorId);
+
 /// <summary>要料行对外形状。</summary>
 /// <param name="LineNumber">行号。</param>
 /// <param name="MaterialId">物料。</param>

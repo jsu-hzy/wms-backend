@@ -42,6 +42,29 @@ public static class OutboundEndpoints
             })
             .WithSummary("发货：把已拣出的货转入在途虚仓");
 
+        group.MapGet("/requisitions", async (
+                IOutboundQueries queries,
+                byte? status,
+                int? take,
+                CancellationToken cancellationToken) =>
+            {
+                var size = Math.Clamp(take ?? 50, 1, 200);
+                return Results.Ok(await queries.ListRequisitionsAsync(status, size, cancellationToken));
+            })
+            .WithSummary("要料单列表（按状态筛选）");
+
+        group.MapGet("/pick-tasks", async (
+                IOutboundQueries queries,
+                byte? status,
+                long? zoneId,
+                int? take,
+                CancellationToken cancellationToken) =>
+            {
+                var size = Math.Clamp(take ?? 100, 1, 200);
+                return Results.Ok(await queries.ListPickTasksAsync(status, zoneId, size, cancellationToken));
+            })
+            .WithSummary("拣货任务列表（按状态/库区筛选，PDA 作业用）");
+
         group.MapGet("/requisitions/{id:long}", async (
                 long id,
                 IRequisitionCommands commands,
