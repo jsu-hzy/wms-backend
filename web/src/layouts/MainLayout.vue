@@ -12,7 +12,8 @@ const menus = computed(() => {
   const items = [
     { path: '/master-data/materials', title: '物料', permission: 'masterdata.view' },
     { path: '/master-data/warehouses', title: '仓库库区', permission: 'masterdata.view' },
-    { path: '/master-data/partners', title: '往来单位', permission: 'masterdata.view' }
+    { path: '/master-data/partners', title: '往来单位', permission: 'masterdata.view' },
+    { path: '/inbound/receipts', title: '收货单', permission: 'inbound.view' }
   ];
 
   return items.filter((item) => auth.has(item.permission));

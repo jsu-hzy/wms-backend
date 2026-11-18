@@ -36,6 +36,18 @@ const routes: RouteRecordRaw[] = [
         name: 'partners',
         component: () => import('@/views/masterdata/PartnerList.vue'),
         meta: { title: '往来单位', permission: 'masterdata.view' }
+      },
+      {
+        path: 'inbound/receipts',
+        name: 'receipts',
+        component: () => import('@/views/inbound/ReceiptList.vue'),
+        meta: { title: '收货单', permission: 'inbound.view' }
+      },
+      {
+        path: 'inbound/receipts/:id',
+        name: 'receipt-detail',
+        component: () => import('@/views/inbound/ReceiptDetail.vue'),
+        meta: { title: '收货单详情', permission: 'inbound.view' }
       }
     ]
   },

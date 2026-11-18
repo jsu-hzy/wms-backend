@@ -42,9 +42,18 @@ internal sealed class AuthService(
 
         if (!passwordHasher.Verify(request.Password, user.PasswordHash))
         {
-            // 失败也要落库：连续失败计数是锁定策略的唯一依据
+            // 失败也要落库：连续失败计数是锁定策略的唯一依据。
+            // 同样容忍并发冲突 —— 计一次失败的准确性，不值得让请求 500。
             user.RegisterLoginFailure();
-            await db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                db.ChangeTracker.Clear();
+            }
 
             throw new DomainException(InvalidCredentials);
         }
@@ -61,7 +70,19 @@ internal sealed class AuthService(
         var permissions = await LoadPermissionsAsync(user.Id, cancellationToken);
 
         user.RegisterLoginSuccess(DateTime.Now);
-        await db.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // 写登录时间/失败次数是"统计性写入"，不是业务结果。
+            // 浏览器里同时有别的请求（如 /auth/me、页面刷新）也会更新同一行，
+            // 乐观锁一冲突就 500 会让用户明明密码正确却登不进去 —— 这不可接受。
+            // 所以这里吞掉并发冲突：本次登录照常成功，只是这次的时间戳没落库。
+            db.ChangeTracker.Clear();
+        }
 
         var issued = tokenIssuer.Issue(user, permissions);
 

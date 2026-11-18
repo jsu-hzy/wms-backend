@@ -29,3 +29,16 @@ export async function listPartners(partnerType?: number, isActive?: boolean): Pr
   });
   return data;
 }
+
+export interface LocationOption {
+  id: number;
+  locationCode: string;
+  zoneId: number;
+}
+
+export async function listLocations(zoneId?: number): Promise<LocationOption[]> {
+  const { data } = await http.get<LocationOption[]>('/master-data/locations', {
+    params: { zoneId }
+  });
+  return data;
+}
