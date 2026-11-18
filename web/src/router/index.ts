@@ -54,6 +54,12 @@ const routes: RouteRecordRaw[] = [
         name: 'pick-tasks',
         component: () => import('@/views/outbound/PickTaskList.vue'),
         meta: { title: '拣货任务', permission: 'outbound.pick.claim' }
+      },
+      {
+        path: 'reports/inventory',
+        name: 'inventory-dashboard',
+        component: () => import('@/views/reports/InventoryDashboard.vue'),
+        meta: { title: '库存看板', permission: 'inventory.view' }
       }
     ]
   },
