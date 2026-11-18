@@ -11,9 +11,18 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 30_000,
-  expect: { timeout: 8_000 },
+  // 这套用例会同时拉前后端 + 浏览器，本机资源紧张时 30s 会假失败。
+  // 调大超时是"承认环境慢"，而不是靠 retry 掩盖问题 —— retry 会让真 bug 变成偶发。
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   fullyParallel: false,
+
+  // 必须串行：拣货用例会扣库存、入库用例会加库存，而两者都用
+  // "/api/reports/inventory-onhand 的总量" 作为断言基准。
+  // 多 worker 并行时它们互相改数，断言就会看到"凭空多 4 / 少 5"——
+  // 这不是被测代码错，是测试之间共享了可变状态。
+  workers: 1,
+
   retries: 0,
   reporter: [['list'], ['html', { open: 'never' }]],
 

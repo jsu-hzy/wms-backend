@@ -14,6 +14,11 @@ const USER = 'admin';
 const PASSWORD = 'Admin@12345';
 
 test('未登录访问受保护页面会被重定向到登录页', async ({ page }) => {
+  // 显式清掉本地 token：不依赖"新上下文一定干净"这个隐含假设，
+  // 否则一旦复用了带登录态的环境，这条用例会假失败（曾真实发生过）
+  await page.goto('/login');
+  await page.evaluate(() => localStorage.clear());
+
   await page.goto('/master-data/materials');
 
   await expect(page).toHaveURL(/\/login/);
