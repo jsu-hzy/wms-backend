@@ -53,6 +53,7 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
     }
   });
   expect(created.status(), await created.text()).toBe(201);
+  const requisitionId = ((await created.json()) as { id: number }).id;
 
   // 2) 打开拣货任务页，定位到刚生成的任务
   await page.getByRole('menuitem', { name: '拣货任务' }).click();
@@ -85,4 +86,11 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
   // 7) 关键断言：库存真的减少了 5，而不是只有界面变绿
   const after = await onHandOfMaterial1(page.request, headers);
   expect(after).toBeCloseTo(before - quantity, 4);
+
+  // 8) 要料单状态必须跟着拣货推进到「待发货」。
+  // 之前这里是个真实缺口：任务已提交、库存已扣，单据却一直停在「已分配」，
+  // 计划员看不到货已拣出，也就不会安排发货。
+  const requisition = await page.request.get(`/api/outbound/requisitions/${requisitionId}`, { headers });
+  expect(requisition.status()).toBe(200);
+  expect(((await requisition.json()) as { status: number }).status).toBe(4);
 });

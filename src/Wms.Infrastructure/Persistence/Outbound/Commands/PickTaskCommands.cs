@@ -59,6 +59,18 @@ internal sealed class PickTaskCommands(
             cancellationToken);
 
         task.Submit();
+
+        // 回写要料单进度：不写的话订单会永远停在「已分配」，
+        // 计划员看不到"货已经拣出来了"，也就不会去安排发货。
+        if (task.RequisitionOrderLineId is long lineId)
+        {
+            var order = await _db.RequisitionOrders
+                .Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.RequisitionNo == task.RequisitionNo, cancellationToken);
+
+            order?.RecordPicked(lineId, task.PickedQuantity);
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
     }
 

@@ -93,6 +93,57 @@ public sealed class RequisitionOrderTests
         Assert.Throws<DomainException>(() => order.ReleaseAllocations());
     }
 
+    /// <summary>
+    /// 测试里给行指定 Id：真实环境由数据库自增，内存里 new 出来的行 Id 都是 0，
+    /// 而 RecordPicked 按行 Id 定位，多行场景必须能区分。
+    /// </summary>
+    private static void SetLineId(RequisitionOrderLine line, long id) =>
+        typeof(RequisitionOrderLine).GetProperty(nameof(RequisitionOrderLine.Id))!.SetValue(line, id);
+
+    [Fact]
+    public void 单行拣完后单据转为待发货()
+    {
+        var order = NewOrder();
+        var line = order.AddLine(1, "KG", Quantity.Of(5m));
+        SetLineId(line, 101);
+        order.RecordAllocation(1, Quantity.Of(5m));
+        order.MarkAllocated();
+
+        order.RecordPicked(101, Quantity.Of(5m));
+
+        Assert.Equal(RequisitionOrderStatus.ToShip, order.Status);
+        Assert.Equal(RequisitionLineStatus.Picked, order.GetLine(1).Status);
+    }
+
+    [Fact]
+    public void 多行只拣一行时单据为拣货中()
+    {
+        var order = NewOrder();
+        var first = order.AddLine(1, "KG", Quantity.Of(5m));
+        var second = order.AddLine(2, "KG", Quantity.Of(3m));
+        SetLineId(first, 201);
+        SetLineId(second, 202);
+        order.RecordAllocation(1, Quantity.Of(5m));
+        order.RecordAllocation(2, Quantity.Of(3m));
+        order.MarkAllocated();
+
+        order.RecordPicked(201, Quantity.Of(5m));
+
+        // 还有一行没拣就标待发货，现场会缺料
+        Assert.Equal(RequisitionOrderStatus.Picking, order.Status);
+    }
+
+    [Fact]
+    public void 拣货回写未知行应被拒绝()
+    {
+        var order = NewOrder();
+        order.AddLine(1, "KG", Quantity.Of(5m));
+        order.RecordAllocation(1, Quantity.Of(5m));
+        order.MarkAllocated();
+
+        Assert.Throws<DomainException>(() => order.RecordPicked(9999, Quantity.Of(5m)));
+    }
+
     [Fact]
     public void 申请数量必须大于零()
     {

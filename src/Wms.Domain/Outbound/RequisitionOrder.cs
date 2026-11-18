@@ -199,6 +199,34 @@ public sealed class RequisitionOrder : AuditedEntity
         GetLine(lineNumber).RecordAllocation(allocated);
 
     /// <summary>
+    /// 登记某行已拣货（由拣货任务提交时回写），并推进单据状态：
+    /// 全部行都拣完 → 待发货。
+    ///
+    /// 为什么用行 Id 而不是行号？
+    /// 拣货任务只知道它来源的行 Id（生成任务时写入的），并不知道自己是第几行；
+    /// 让任务反查行号等于把"行号怎么编排"的知识扩散到出库域之外。
+    /// </summary>
+    public void RecordPicked(long requisitionOrderLineId, Quantity picked)
+    {
+        var line = _lines.FirstOrDefault(x => x.Id == requisitionOrderLineId)
+            ?? throw new DomainException($"要料单 {RequisitionNo} 中没有行 Id={requisitionOrderLineId}。");
+
+        line.MarkPicked(picked);
+
+        // 第一次拣货就进入「拣货中」，让人一眼看出单据已在执行
+        if (Status == RequisitionOrderStatus.Allocated)
+        {
+            Status = RequisitionOrderStatus.Picking;
+        }
+
+        // 全部行都拣完才算待发货：少一行没拣就发出去，现场会缺料
+        if (_lines.All(x => x.Status is RequisitionLineStatus.Picked or RequisitionLineStatus.Received))
+        {
+            Status = RequisitionOrderStatus.ToShip;
+        }
+    }
+
+    /// <summary>
     /// 释放全部占用：撤销分配，单据回到「新建」。
     ///
     /// 为什么不设一个「已取消」状态？
