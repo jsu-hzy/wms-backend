@@ -1,0 +1,88 @@
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+
+/**
+ * U3 拣货动线：建要料单 → 领取 → 开始拣货 → 扫码 → 提交 → 库存确实减少。
+ *
+ * 为什么这条用例最重要？
+ * 它是全系统唯一"点两下就改库存"的界面。动线错了不是显示问题，是账实不符。
+ * 所以断言分两层：
+ *   1. 界面状态推进正确（待领取 → 待拣货 → 拣货中 → 待发货）
+ *   2. 后端现存量在提交后真的减少了 5（不是"看起来成功"）
+ *
+ * 测试数据：每次用 ZZ-E2E-<时间戳> 建一张要料单，避免与手工联调数据互相干扰。
+ */
+
+async function login(page: Page): Promise<void> {
+  await page.goto('/login');
+  await page.getByPlaceholder('请输入用户名').fill('admin');
+  await page.getByPlaceholder('请输入密码').fill('Admin@12345');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page).toHaveURL(/\/master-data\/materials/);
+}
+
+function authHeaders(page: Page): Promise<Record<string, string>> {
+  // token 存在 localStorage（键名与 http.ts 的 TOKEN_KEY 一致）
+  return page.evaluate(() => ({ Authorization: `Bearer ${localStorage.getItem('wms.token') ?? ''}` }));
+}
+
+async function onHandOfMaterial1(request: APIRequestContext, headers: Record<string, string>): Promise<number> {
+  const response = await request.get('/api/reports/inventory-onhand', { headers });
+  const rows = (await response.json()) as { materialId: number; warehouseId: number; onHand: number }[];
+  return rows
+    .filter((row) => row.materialId === 1 && row.warehouseId === 1)
+    .reduce((sum, row) => sum + row.onHand, 0);
+}
+
+test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步扣减', async ({ page }) => {
+  await login(page);
+  const headers = await authHeaders(page);
+
+  const requisitionNo = `ZZ-E2E-${Date.now()}`;
+  const quantity = 5;
+
+  const before = await onHandOfMaterial1(page.request, headers);
+
+  // 1) 建要料单（后端会自动分配库存并生成拣货任务）
+  const created = await page.request.post('/api/outbound/requisitions', {
+    headers,
+    data: {
+      requisitionNo,
+      warehouseId: 1,
+      requesterDept: 'E2E',
+      lines: [{ materialId: 1, unitCode: 'KG', requestedQuantity: quantity }]
+    }
+  });
+  expect(created.status(), await created.text()).toBe(201);
+
+  // 2) 打开拣货任务页，定位到刚生成的任务
+  await page.getByRole('menuitem', { name: '拣货任务' }).click();
+  await expect(page).toHaveURL(/\/outbound\/pick-tasks/);
+
+  const row = page.locator('tbody tr', { hasText: requisitionNo }).first();
+  await expect(row).toBeVisible();
+
+  // 3) 领取：待领取 → 待拣货
+  await row.getByRole('button', { name: '领取' }).click();
+  await page.getByRole('button', { name: '确定' }).click();
+  await expect(row.locator('.el-tag')).toHaveText('待拣货');
+
+  // 4) 开始拣货：待拣货 → 拣货中
+  await row.getByRole('button', { name: '开始拣货' }).click();
+  await expect(row.locator('.el-tag')).toHaveText('拣货中');
+
+  // 5) 扫码：数量默认填入剩余待拣量，直接确定
+  await row.getByRole('button', { name: '扫码' }).click();
+  await page.getByRole('button', { name: '确定' }).click();
+
+  // 界面上的已拣数量应等于需求数量
+  await expect(row.locator('td').nth(5)).toContainText('5.0000');
+
+  // 6) 提交：二次确认后扣减库存
+  await row.getByRole('button', { name: '提交' }).click();
+  await page.getByRole('button', { name: '确认提交' }).click();
+  await expect(row.locator('.el-tag')).toHaveText('待发货');
+
+  // 7) 关键断言：库存真的减少了 5，而不是只有界面变绿
+  const after = await onHandOfMaterial1(page.request, headers);
+  expect(after).toBeCloseTo(before - quantity, 4);
+});
