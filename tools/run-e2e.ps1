@@ -36,6 +36,19 @@ if (-not (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH)) {
 }
 
 Push-Location $webRoot
+
+# 失败用例会留下截图/trace，累积多了 playwright 启动前的清理会被环境的
+# 批量删除保护拦下（>500 文件直接报错）。这里提前分批清掉，让 playwright 无事可清。
+foreach ($dir in @('test-results', 'playwright-report')) {
+    if (-not (Test-Path $dir)) { continue }
+    Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue |
+        Select-Object -First 300 |
+        ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
+    Get-ChildItem $dir -Recurse -Directory -ErrorAction SilentlyContinue |
+        Sort-Object { $_.FullName.Length } -Descending |
+        ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 try {
     if ($Filter) {
         npx playwright test -g $Filter

@@ -14,6 +14,7 @@ const menus = computed(() => {
     { path: '/master-data/warehouses', title: '仓库库区', permission: 'masterdata.view' },
     { path: '/master-data/partners', title: '往来单位', permission: 'masterdata.view' },
     { path: '/inbound/receipts', title: '收货单', permission: 'inbound.view' },
+    { path: '/outbound/requisitions', title: '要料单', permission: 'outbound.pick.claim' },
     { path: '/outbound/pick-tasks', title: '拣货任务', permission: 'outbound.pick.claim' },
     { path: '/reports/inventory', title: '库存看板', permission: 'inventory.view' }
   ];

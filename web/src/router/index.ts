@@ -50,6 +50,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '收货单详情', permission: 'inbound.view' }
       },
       {
+        path: 'outbound/requisitions',
+        name: 'requisitions',
+        component: () => import('@/views/outbound/RequisitionList.vue'),
+        meta: { title: '要料单', permission: 'outbound.pick.claim' }
+      },
+      {
         path: 'outbound/pick-tasks',
         name: 'pick-tasks',
         component: () => import('@/views/outbound/PickTaskList.vue'),

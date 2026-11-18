@@ -17,6 +17,87 @@ export const PICK_STATUS_TAG: Record<number, 'success' | 'warning' | 'info' | 'd
   5: 'info'
 };
 
+/** 要料单状态：1 新建 2 已分配 3 拣货中 4 待发货 5 待接收 6 部分接收 7 已完成 */
+export const REQUISITION_STATUS_LABEL: Record<number, string> = {
+  1: '新建',
+  2: '已分配',
+  3: '拣货中',
+  4: '待发货',
+  5: '待接收',
+  6: '部分接收',
+  7: '已完成'
+};
+
+export const REQUISITION_STATUS_TAG: Record<number, 'success' | 'warning' | 'info' | 'danger'> = {
+  1: 'info',
+  2: 'warning',
+  3: 'warning',
+  4: 'success',
+  5: 'warning',
+  6: 'warning',
+  7: 'success'
+};
+
+export const PRIORITY_LABEL: Record<number, string> = {
+  1: '紧急',
+  2: '普通',
+  3: '低'
+};
+
+export interface RequisitionLineDto {
+  lineNumber: number;
+  materialId: number;
+  unitCode: string;
+  requestedQuantity: number;
+  allocatedQuantity: number;
+  status: number;
+}
+
+export interface RequisitionDto {
+  id: number;
+  requisitionNo: string;
+  warehouseId: number;
+  status: number;
+  priority: number;
+  totalRequestedQuantity: number;
+  lines: RequisitionLineDto[];
+}
+
+export interface RequisitionLinePayload {
+  materialId: number;
+  unitCode: string;
+  requestedQuantity: number;
+}
+
+export interface CreateRequisitionPayload {
+  requisitionNo: string;
+  warehouseId: number;
+  requesterDept?: string;
+  requesterName?: string;
+  priority?: number;
+  lines: RequisitionLinePayload[];
+}
+
+export async function listRequisitions(status?: number): Promise<RequisitionDto[]> {
+  const { data } = await http.get<RequisitionDto[]>('/outbound/requisitions', {
+    params: { status, take: 200 }
+  });
+  return data;
+}
+
+export async function createRequisition(payload: CreateRequisitionPayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/outbound/requisitions', payload);
+  return data.id;
+}
+
+export async function shipRequisition(id: number): Promise<void> {
+  await http.post(`/outbound/requisitions/${id}/ship`);
+}
+
+export async function releaseRequisition(id: number): Promise<void> {
+  await http.post(`/outbound/requisitions/${id}/release`);
+}
+
 export interface PickTaskDto {
   id: number;
   taskNo: string;
