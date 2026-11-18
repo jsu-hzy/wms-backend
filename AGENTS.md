@@ -24,6 +24,7 @@
 | 项 | 值 | 注意 |
 |---|---|---|
 | .NET SDK | `10.0.404`，位于 `D:\01-DevEnv\dotnet10` | 用户 PATH 首位已加，但**对 `dotnet` 命令不生效**（原因见下方规则 2），必须写完整路径 |
+| Playwright 浏览器 | `D:\01-DevEnv\playwright-browsers`（约 480 MB） | C 盘只剩 ~6 GB，默认路径 `%LOCALAPPDATA%\ms-playwright` 会写 C 盘。统一通过 `tools/run-e2e.ps1` 设置 `PLAYWRIGHT_BROWSERS_PATH`；官方 CDN 在本机拉不动，需 `PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright` |
 | 解决方案文件 | **`Wms.slnx`**（.NET 10 新格式） | 写 `.sln` 会报"找不到解决方案" |
 | 数据库 | SQL Server 2022 Developer，默认实例 `MSSQLSERVER` | 已运行，Windows 身份验证 |
 | Redis | 已安装并运行 | 阶段五才用 |

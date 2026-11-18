@@ -2,3 +2,8 @@ node_modules/
 dist/
 .vite/
 *.local
+
+# Playwright 产物：失败时的截图/trace 与 HTML 报告
+test-results/
+playwright-report/
+blob-report/
