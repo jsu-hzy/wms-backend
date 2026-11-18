@@ -34,6 +34,39 @@ test('收货单列表可打开并进入详情', async ({ page }) => {
   await expect(page.locator('.el-table__body-wrapper tbody tr').first()).toBeVisible();
 });
 
+test('界面建收货单：采购必须选供应商，建单后进入待收货', async ({ page }) => {
+  await login(page);
+  await page.getByRole('menuitem', { name: '收货单' }).click();
+
+  const receiptNo = `ZZ-UI-RC-${Date.now()}`;
+  await page.getByRole('button', { name: '新建收货单' }).click();
+
+  const dialog = page.locator('.el-dialog').filter({ hasText: '新建收货单' });
+  await expect(dialog).toBeVisible();
+
+  await dialog.locator('input').first().fill(receiptNo);
+
+  // 供应商：采购收货必填，不选会被前端拦住
+  await dialog.locator('.el-form-item', { hasText: '供应商' }).locator('.el-select').click();
+  await page.locator('.el-select-dropdown__item:visible').first().click();
+
+  // 物料
+  await dialog.locator('.wms-lines-editor .el-select').first().click();
+  await page.locator('.el-select-dropdown__item:visible').first().click();
+
+  const quantity = dialog.locator('.wms-line .el-input-number input').first();
+  await quantity.fill('2');
+  await quantity.blur();
+
+  await dialog.getByRole('button', { name: '创建' }).click();
+  await expect(dialog).toBeHidden();
+
+  // 列表出现该单，状态为待收货
+  const row = page.locator('tbody tr', { hasText: receiptNo }).first();
+  await expect(row).toBeVisible();
+  await expect(row.getByText('待收货')).toBeVisible();
+});
+
 test('详情页每行只给出一个下一步动作', async ({ page }) => {
   await login(page);
   await page.goto('/inbound/receipts/3');

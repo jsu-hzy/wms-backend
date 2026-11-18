@@ -60,6 +60,28 @@ export interface ReceiptOrderDto {
   lines: ReceiptOrderLineDto[];
 }
 
+export interface ReceiptLinePayload {
+  materialId: number;
+  unitCode: string;
+  expectedQuantity: number;
+}
+
+export interface CreateReceiptPayload {
+  receiptNo: string;
+  warehouseId: number;
+  sourceType: number;
+  supplierId?: number | null;
+  sourceNo?: string | null;
+  expectedArrivalDate?: string | null;
+  remark?: string | null;
+  lines: ReceiptLinePayload[];
+}
+
+export async function createReceipt(payload: CreateReceiptPayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/inbound/receipts', payload);
+  return data.id;
+}
+
 export async function listReceipts(status?: number): Promise<ReceiptOrderDto[]> {
   const { data } = await http.get<ReceiptOrderDto[]>('/inbound/receipts', {
     params: { status, take: 100 }

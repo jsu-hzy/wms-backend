@@ -11,6 +11,9 @@ obj/
 appsettings.Local.json
 appsettings.*.local.json
 *.pfx
+# CodeBuddy 个人级配置（权限模式属于本机习惯，不上传）
+.codebuddy/settings.local.json
+.vscode/settings.json
 
 # 日志
 logs/
