@@ -15,3 +15,5 @@ appsettings.*.local.json
 # 日志
 logs/
 *.log
+# 工具脚本的 stderr 重定向文件（*.log 匹配不到 .log.err，曾误提交）
+*.log.err

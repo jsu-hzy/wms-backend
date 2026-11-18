@@ -1,7 +1,0 @@
-e2e failed with exit code 1
-ËùÔÚÎ»ÖÃ E:\04-Projects\WmsBackend\tools\run-e2e.ps1:60 ×Ö·û: 32
-+ ... STEXITCODE -ne 0) { throw "e2e failed with exit code $LASTEXITCODE" }
-+                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : OperationStopped: (e2e failed with exit code 1:String) [], RuntimeException
-    + FullyQualifiedErrorId : e2e failed with exit code 1
- 
