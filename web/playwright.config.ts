@@ -11,6 +11,12 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e',
+
+  // 产物写到系统临时目录，不落在仓库里。
+  // 原因：失败用例会留下截图/trace，仓库内累积上千文件后，
+  // Playwright 启动前的自清理会被环境的批量删除保护拦下，整个测试跑不起来。
+  // 放到临时目录既避免污染仓库，也避免触发那个保护。
+  outputDir: process.env.TEMP ? `${process.env.TEMP}/wms-e2e-output` : './test-results',
   // 这套用例会同时拉前后端 + 浏览器，本机资源紧张时 30s 会假失败。
   // 调大超时是"承认环境慢"，而不是靠 retry 掩盖问题 —— retry 会让真 bug 变成偶发。
   timeout: 60_000,

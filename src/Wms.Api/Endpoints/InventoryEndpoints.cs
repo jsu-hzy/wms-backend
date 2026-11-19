@@ -29,6 +29,18 @@ public static class InventoryEndpoints
             })
             .WithSummary("库存对账：SUM(流水) 与余额比对，返回不一致明细");
 
+        group.MapGet("/balances", async (
+                IInventoryQueries queries,
+                long? warehouseId,
+                long? materialId,
+                int? take,
+                CancellationToken cancellationToken) =>
+            {
+                var size = Math.Clamp(take ?? 200, 1, 1000);
+                return Results.Ok(await queries.ListBalancesAsync(warehouseId, materialId, size, cancellationToken));
+            })
+            .WithSummary("库存余额明细（盘点用：带 BalanceId）");
+
         group.MapPost("/stocktake/post", async (
                 StocktakePostRequest request,
                 IStocktakeStockWriter writer,

@@ -179,6 +179,9 @@ public static class PersistenceServiceCollectionExtensions
         // 报表：只查 vw_ 视图
         services.AddScoped<IReportQueries, ReportQueries>();
 
+        // 库存余额明细（盘点按 BalanceId 过账）
+        services.AddScoped<IInventoryQueries, InventoryQueries>();
+
         return services;
     }
 

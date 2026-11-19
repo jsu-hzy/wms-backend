@@ -16,6 +16,7 @@ const menus = computed(() => {
     { path: '/inbound/receipts', title: '收货单', permission: 'inbound.view' },
     { path: '/outbound/requisitions', title: '要料单', permission: 'outbound.pick.claim' },
     { path: '/outbound/pick-tasks', title: '拣货任务', permission: 'outbound.pick.claim' },
+    { path: '/inventory/stocktake', title: '库存盘点', permission: 'inventory.view' },
     { path: '/reports/inventory', title: '库存看板', permission: 'inventory.view' }
   ];
 
