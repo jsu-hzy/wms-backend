@@ -15,6 +15,9 @@ import {
   type ReconciliationReport
 } from '@/api/reports';
 import { extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
+
+const catalog = useCatalogStore();
 
 const loading = ref(false);
 const onHandRows = ref<OnHandRow[]>([]);
@@ -38,7 +41,8 @@ async function load(): Promise<void> {
     const [onHand, daily, progress] = await Promise.all([
       fetchOnHand(),
       fetchDaily(days.value),
-      fetchPickProgress()
+      fetchPickProgress(),
+      catalog.ensureLoaded()
     ]);
     onHandRows.value = onHand;
     dailyRows.value = daily;
@@ -136,7 +140,9 @@ onMounted(load);
     <div class="wms-panel">
       <h3 class="wms-section-title">库存现存量（物料 × 仓库 × 状态）</h3>
       <el-table :data="onHandRows" class="wms-table" border size="small">
-        <el-table-column prop="materialId" label="物料" width="90" align="center" />
+        <el-table-column label="物料" width="200" show-overflow-tooltip>
+          <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
+        </el-table-column>
         <el-table-column prop="warehouseId" label="仓库" width="90" align="center" />
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
@@ -186,7 +192,9 @@ onMounted(load);
         <el-table-column label="日期" width="130">
           <template #default="{ row }">{{ row.occurDate.slice(0, 10) }}</template>
         </el-table-column>
-        <el-table-column prop="materialId" label="物料" width="90" align="center" />
+        <el-table-column label="物料" width="200" show-overflow-tooltip>
+          <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
+        </el-table-column>
         <el-table-column prop="warehouseId" label="仓库" width="90" align="center" />
         <el-table-column label="类型" width="130" align="center">
           <template #default="{ row }">{{ MOVE_TYPE_LABEL[row.moveType] ?? row.moveType }}</template>

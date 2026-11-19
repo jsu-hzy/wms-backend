@@ -17,6 +17,9 @@ import {
 } from '@/api/inbound';
 import { listLocations } from '@/api/masterData';
 import { extractFieldErrors, extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
+
+const catalog = useCatalogStore();
 
 const route = useRoute();
 const router = useRouter();
@@ -134,7 +137,7 @@ function back(): void {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadLocations()]);
+  await Promise.all([load(), loadLocations(), catalog.ensureLoaded()]);
 });
 </script>
 
@@ -163,7 +166,9 @@ onMounted(async () => {
 
       <el-table v-if="receipt" :data="receipt.lines" class="wms-table wms-lines" border>
         <el-table-column prop="lineNumber" label="行" width="60" align="center" />
-        <el-table-column prop="materialId" label="物料" width="90" align="center" />
+        <el-table-column label="物料" width="200" show-overflow-tooltip>
+          <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
+        </el-table-column>
         <el-table-column prop="unitCode" label="单位" width="80" align="center" />
         <el-table-column label="应收" width="110" align="right">
           <template #default="{ row }"><span class="wms-num">{{ row.expectedQuantity.toFixed(4) }}</span></template>

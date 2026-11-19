@@ -12,7 +12,9 @@ import {
   type PickTaskDto
 } from '@/api/outbound';
 import { extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
 
+const catalog = useCatalogStore();
 const rows = ref<PickTaskDto[]>([]);
 const loading = ref(false);
 const statusFilter = ref<number | ''>('');
@@ -119,7 +121,9 @@ async function doSubmit(task: PickTaskDto): Promise<void> {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  await Promise.all([load(), catalog.ensureLoaded()]);
+});
 </script>
 
 <template>
@@ -141,7 +145,9 @@ onMounted(load);
         <el-table-column prop="taskNo" label="任务号" width="170" />
         <el-table-column prop="requisitionNo" label="要料单" width="170" />
         <el-table-column prop="zoneId" label="库区" width="80" align="center" />
-        <el-table-column prop="materialId" label="物料" width="80" align="center" />
+        <el-table-column label="物料" width="200" show-overflow-tooltip>
+          <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
+        </el-table-column>
         <el-table-column label="需求" width="120" align="right">
           <template #default="{ row }"><span class="wms-num">{{ row.requiredQuantity.toFixed(4) }}</span></template>
         </el-table-column>
