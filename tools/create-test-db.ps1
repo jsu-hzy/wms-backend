@@ -27,9 +27,15 @@ param(
     # 只允许改实例名，不允许改库名
     [string]$ServerInstance = '.',
 
-    # 脚本目录，默认仓库下的 docs/sql
-    [string]$SqlRoot = (Join-Path $PSScriptRoot '..\docs\sql')
+    # 脚本目录，默认仓库下的 docs/sql。
+    # 不能在 param 默认值里用 $PSScriptRoot：PS 5.1 在 -File 调用时，
+    # param 求值阶段该变量还是空字符串，Join-Path 会直接报错。下面补默认值。
+    [string]$SqlRoot = ''
 )
+
+if (-not $SqlRoot) {
+    $SqlRoot = Join-Path $PSScriptRoot '..\docs\sql'
+}
 
 $ErrorActionPreference = 'Stop'
 
@@ -128,7 +134,10 @@ try {
     $check.CommandText = "SELECT DB_ID(N'$DbName')"
     $exists = $check.ExecuteScalar()
 
-    if ($null -ne $exists -and $exists -ne [System.DBNull]) {
+    # ExecuteScalar 在库里没有这个库时返回 DBNull.Value（不是 $null）。
+    # 旧写法 `$exists -ne [System.DBNull]` 拿"值"跟"类型"比较，永远不相等，
+    # 于是库不存在也会走进"已存在"分支，ALTER DATABASE 直接报错。用 -is 判断。
+    if ($null -ne $exists -and $exists -isnot [System.DBNull]) {
         Write-Host "[1/3] 已存在，先删除 ..."
         Invoke-Batch $master "ALTER DATABASE [$DbName] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;" 'drop-prepare'
         Invoke-Batch $master "DROP DATABASE [$DbName];" 'drop'
