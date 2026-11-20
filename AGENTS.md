@@ -176,10 +176,10 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | **数据库** | **41 张表已建并实测通过**，脚本 `docs/sql/01~06`，设计说明 `docs/04-数据库设计.md` |
 | **M1 基础设施 + 主数据映射** | 主数据域 9 张表：实体 + 每表一个 `IEntityTypeConfiguration` + `MasterDataDbContext` + 审计拦截器 + `Quantity` 值转换；`/health/db` 在真实库上读通（units 4 / materials 3 / warehouses 2 / zones 5 / locations 6） |
 | **M2 主数据域（读 + 写，已完成）** | 9 张表全覆盖：Unit / Material / **UnitConversion** / Warehouse / Zone / Location / Partner / Employee / EmployeeZone。读：7 组 DTO + 6 个查询接口 + EF 实现 + 8 个 GET 端点；写：领域工厂 + `Update/Activate/Deactivate` + 11 个 FluentValidation 校验器 + 5 个命令实现 + 17 个 POST/PUT/PATCH/DELETE 端点；`ValidationFailedException` → 422 带字段级 errors；测试 19 → **55** 个 |
-| **M4 入库域（收货链路已通）** | `ReceiptOrder` 聚合 + `ReceiptOrderLine` 三段状态机；`InboundDbContext`（收单/行两表映射，无库存 DbSet）；`IReceiptOrderCommands/Queries` + 7 个端点（建单/列表/详情/点收/开检/质检/取消）；测试 61 → **73**。**上架未开放**：改库存必须经 M5 的 `IInboundStockWriter` |
-| **M6 出库域（拣货任务已对齐）** | `PickTask` 按表结构重构（MaterialId/OperatorId(long)/WarehouseId/UnitCode/SubmittedAt/CancelReason）；`OutboundDbContext` + 映射；测试 88 → **90**；待做要料单/发货单映射、`IOutboundStockWriter`、`InventoryAllocation`、并发压测 |
-| **M5 库存域（收货/上架/对账已通）** | 上架移库（两条流水）、`PutawayTask`、对账 `GET /api/inventory/reconcile`（实测 0 差异）；待补 `InventoryAllocation` 分配记录（M6 用到时落地） |
-| **M5 库存域（收货记账已通）** | 按已确认表结构重构 `InventoryBalance`（LabelId/MaterialId/WarehouseId/ZoneId/LocationId/ExpiryDate/InboundAt，**不再用编码字符串**）；新增 `Label`、`InventoryTransaction`（只增不改）；`InventoryDbContext` 三表映射，流水聚集索引按 `(OccurredAt, Id)`、主键非聚集；`IInboundStockWriter` + 实现（标签 → 暂存位余额 → 流水，同一事务）；测试 73 → **81** |
+| **M4 入库域（已完成）** | 收货单聚合 + 行三段状态机；收单/行/上架任务三表映射（`InboundDbContext`，**无库存 DbSet**）；建单/列表/详情/点收/开检/质检/上架/取消 8 个端点；上架经 `IInboundStockWriter` 写两条流水 |
+| **M5 库存域（已完成）** | `Label` / `InventoryBalance`（以 LabelId 为身份）/ `InventoryTransaction`（只增不改）/ `InventoryAllocation` 四表；三数量口径 `Available = OnHand - Allocated - Frozen`；`IInboundStockWriter` + `IOutboundStockWriter` + `IStocktakeStockWriter` 三个写入口；对账 `GET /api/inventory/reconcile`（实测 0 差异）；余额明细 `GET /api/inventory/balances` |
+| **M6 出库域（已完成）** | 要料单 + 行、`PickTask`；分配（FIFO、批量单事务）/ 释放 / 孤儿占用巡检 / 拣货领取·开始·扫码·提交 / 发货转在途虚仓；**并发压测**：两个请求各要 100（可用 178）→ 一 201 一 422，不超卖 |
+| **M7 盘点 + 报表（已完成）** | 盘点过账 `POST /api/inventory/stocktake/post`（整单一个事务、幂等、盘亏后不得低于已分配）；三个报表视图 `vw_InventoryOnHand` / `vw_InventoryTransactionDaily` / `vw_PickTaskProgress` + 只查视图的报表接口 |
 | **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
 | **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
@@ -187,28 +187,40 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 19 / 失败 0 / 跳过 0
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 101 / 失败 0 / 跳过 0
+
+# 一条命令跑完后端验收：构建 + 测试 + 对账 + 报表
+powershell -ExecutionPolicy Bypass -File tools\verify.ps1
+
+# 前端：构建 + 12 条 E2E（自动起停前后端）
+cd web; npm run build
+powershell -ExecutionPolicy Bypass -File ..\tools\run-e2e.ps1
 ```
 
-### 空着的（有意为之）
+### 当前空着的（有意为之）
 
-- `Wms.Application`：用例编排要等 M2 主数据读写一起落地
-- `Wms.Infrastructure`：**只映射了主数据域 9 张表**，库存/入库/出库/盘点四域的表还没有实体与 DbContext
-- `Wms.Api.Tests`：空壳项目已删（2026-11-17 二次确认），集成测试等 M3 有鉴权接口后再建
+- `Wms.Api.Tests`：集成测试尚未重建。当前用两套脚本代替：`tools/verify.ps1`（后端验收）+ `web/tests/e2e`（浏览器动线），覆盖面已经包含"接口 + 界面 + 库存正确性"
+- 发货单 / 接收确认（`ShipmentOrder` / `ShipmentReceipt` 表已建未接）：出库目前止于"转在途仓"，对方接收后如何落账属于跨组织场景，未在 M0 范围
+- 主数据前端表单：后端 17 个写接口就绪，界面仍只读
 
 ---
 
 ## 8. 后续模块排期
 
-M1（基础设施 + 映射）、M2（主数据读写）、M3（身份权限）已完成（§7），下面是剩余部分，**按顺序做，不跳步**：
+M1 ～ M7 与前端 U1 ～ U6 **全部完成**（2026-11-20）。下面是实际交付与验收证据：
+
+| 模块 | 交付 | 验收证据 |
+|---|---|---|
+| M4 入库域 ✅ | 收货 → 质检 → 上架，库存经 `IInboundStockWriter` 落账 | E2E `u6-inbound-flow`：点收→质检→上架，单据自动完成，总存量净增 = 收货量 |
+| M5 库存域 ✅ | 三数量口径、三写入口、分配记录、对账 | `verify.ps1` 对账 0 差异（余额合计 = 流水合计） |
+| M6 出库域 ✅ | 要料 → 分配 → 拣货 → 发货转在途 | 并发压测一 201 一 422；E2E `u3` 证明提交后库存真扣减 |
+| M7 盘点 + 报表 ✅ | 盘点过账 + 三个 `vw_` 报表视图 | E2E `u7`：盘亏过账后对账仍为 0 |
+| 前端 U1 ～ U6 ✅ | 登录/布局/主数据/收货单+建单/拣货/要料单+建单/盘点/看板 | 12 条 E2E 全绿；主 chunk 215 KB（按需引入后） |
+
+设计与取舍的来龙去脉见 `docs/07-关键设计决策.md`。
 
 | 模块 | 内容 | 验收 |
 |---|---|---|
-| M4 入库域 | 收货 → 质检 → 上架，库存经 `IInboundStockWriter` 落账（**不许直接改库存表**） | 一条收货单跑通，流水正确 |
-| M5 库存域 | 三数量口径、分配、流水、日对账 Job（`SUM(流水) == 余额`） | 对账 Job 能发现人为改库 |
-| M6 出库域 | 要料 → 任务 → 拣货 → 发货 → 接收；并发扣减压测 | 压测脚本证明不超卖 |
-| M7 收尾 | `StocktakeTask` / `StocktakeLine` 表映射 + 盘点单用例（生成快照 → 录入实盘 → 调 `IStocktakeStockWriter`） | 盘点单能走完整流程 |
-| **前端（未开始）** | Vue 3 + Vite + Element Plus + Pinia（`docs/02` 已定）。分四步：登录 → 主数据 → 入库/出库作业 → 报表 | 见下方"前端分期" |
 
 **迁移策略已定（2026-11-17）**：走方案 (a) ——
 EF 迁移只作模型快照，**永不 `database update`**；建库与改表仍以 `docs/sql/*.sql` 为唯一事实来源。
