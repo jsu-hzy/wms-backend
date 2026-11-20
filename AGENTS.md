@@ -187,7 +187,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 109 / 失败 0 / 跳过 0
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 113 / 失败 0 / 跳过 0（领域 109 + API 4）
 
 # 一条命令跑完后端验收：构建 + 测试 + 对账 + 报表
 powershell -ExecutionPolicy Bypass -File tools\verify.ps1
@@ -212,7 +212,7 @@ tools\restart-and-e2e.cmd
 
 ### 当前空着的（有意为之）
 
-- `Wms.Api.Tests`：集成测试尚未重建。当前用两套脚本代替：`tools/verify.ps1`（后端验收）+ `web/tests/e2e`（浏览器动线），覆盖面已经包含"接口 + 界面 + 库存正确性"
+- `Wms.Api.Tests`：**已重建，当前覆盖鉴权与校验（401/403/404/422，4 条只读用例）**；写入类用例尚未覆盖（需要数据隔离方案），这部分仍由 `tools/verify.ps1` + `web/tests/e2e` 间接兜底
 - 发货单 / 接收确认（`ShipmentOrder` / `ShipmentReceipt` 表已建未接）：出库目前止于"转在途仓"，对方接收后如何落账属于跨组织场景，未在 M0 范围
 
 > 现状补充（2026-11-21）：**主数据前端已全部完成**——物料 / 往来单位 / 仓库 / 库区 / 货位 / 员工 六类均可新增-编辑-停用，E2E `u8`~`u12` 覆盖。这一行留在本节只为交接对照，它已不是缺口。
