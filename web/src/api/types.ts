@@ -33,6 +33,27 @@ export interface WarehouseDto {
   isActive: boolean;
 }
 
+/** 库区：1 收货 / 2 存储 / 3 拣货 / 4 发货 / 5 不良品 / 6 在途 */
+export interface ZoneDto {
+  id: number;
+  zoneCode: string;
+  zoneName: string;
+  warehouseId: number;
+  zoneType: number;
+  isActive: boolean;
+}
+
+/** 货位。 */
+export interface LocationDto {
+  id: number;
+  locationCode: string;
+  zoneId: number;
+  maxCapacity: number;
+  isMixAllowed: boolean;
+  pickSequence: number;
+  isActive: boolean;
+}
+
 export interface PartnerDto {
   id: number;
   partnerCode: string;

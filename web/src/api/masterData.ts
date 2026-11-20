@@ -1,5 +1,5 @@
 import http from './http';
-import type { MaterialListItem, WarehouseDto, PartnerDto } from './types';
+import type { MaterialListItem, WarehouseDto, PartnerDto, ZoneDto, LocationDto } from './types';
 
 /**
  * 主数据只读接口。
@@ -118,30 +118,72 @@ export async function updateMaterial(id: number, payload: UpdateMaterialPayload)
   await http.put(`/master-data/materials/${id}`, payload);
 }
 
-export interface ZoneOption {
-  id: number;
+export async function listZones(warehouseId?: number): Promise<ZoneDto[]> {
+  const { data } = await http.get<ZoneDto[]>('/master-data/zones', {
+    params: { warehouseId }
+  });
+  return data;
+}
+
+export interface CreateZonePayload {
   zoneCode: string;
   zoneName: string;
   warehouseId: number;
   zoneType: number;
 }
 
-export async function listZones(warehouseId?: number): Promise<ZoneOption[]> {
-  const { data } = await http.get<ZoneOption[]>('/master-data/zones', {
-    params: { warehouseId }
-  });
-  return data;
+export interface UpdateZonePayload {
+  zoneName: string;
+  zoneType: number;
 }
 
-export interface LocationOption {
-  id: number;
-  locationCode: string;
-  zoneId: number;
+export async function createZone(payload: CreateZonePayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/master-data/zones', payload);
+  return data.id;
 }
 
-export async function listLocations(zoneId?: number): Promise<LocationOption[]> {
-  const { data } = await http.get<LocationOption[]>('/master-data/locations', {
+export async function updateZone(id: number, payload: UpdateZonePayload): Promise<void> {
+  await http.put(`/master-data/zones/${id}`, payload);
+}
+
+export async function setZoneActive(id: number, active: boolean): Promise<void> {
+  await http.patch(`/master-data/zones/${id}/active`, null, { params: { active } });
+}
+
+export async function listLocations(zoneId?: number): Promise<LocationDto[]> {
+  const { data } = await http.get<LocationDto[]>('/master-data/locations', {
     params: { zoneId }
   });
   return data;
+}
+
+export interface CreateLocationPayload {
+  locationCode: string;
+  zoneId: number;
+  maxCapacity: number;
+  isMixAllowed: boolean;
+  pickSequence: number;
+  aisleCode?: string | null;
+  rackNo?: string | null;
+  levelNo?: number | null;
+  positionNo?: string | null;
+}
+
+export interface UpdateLocationPayload {
+  maxCapacity: number;
+  isMixAllowed: boolean;
+  pickSequence: number;
+}
+
+export async function createLocation(payload: CreateLocationPayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/master-data/locations', payload);
+  return data.id;
+}
+
+export async function updateLocation(id: number, payload: UpdateLocationPayload): Promise<void> {
+  await http.put(`/master-data/locations/${id}`, payload);
+}
+
+export async function setLocationActive(id: number, active: boolean): Promise<void> {
+  await http.patch(`/master-data/locations/${id}/active`, null, { params: { active } });
 }

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { listMaterials, listWarehouses, listZones, listLocations } from '@/api/masterData';
-import type { MaterialListItem, LocationOption, WarehouseDto, ZoneOption } from '@/api/types';
+import type { MaterialListItem, LocationDto, WarehouseDto, ZoneDto } from '@/api/types';
 
 /**
  * 主数据字典（物料 / 仓库 / 库区 / 货位）。
@@ -16,8 +16,8 @@ import type { MaterialListItem, LocationOption, WarehouseDto, ZoneOption } from 
 export const useCatalogStore = defineStore('catalog', () => {
   const materials = ref<MaterialListItem[]>([]);
   const warehouses = ref<WarehouseDto[]>([]);
-  const zones = ref<ZoneOption[]>([]);
-  const locations = ref<LocationOption[]>([]);
+  const zones = ref<ZoneDto[]>([]);
+  const locations = ref<LocationDto[]>([]);
   const loading = ref(false);
   const loaded = ref(false);
 
