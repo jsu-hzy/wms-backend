@@ -30,6 +30,37 @@ export async function listPartners(partnerType?: number, isActive?: boolean): Pr
   return data;
 }
 
+export interface CreateWarehousePayload {
+  warehouseCode: string;
+  warehouseName: string;
+  /**
+   * 是否在途虚拟仓。
+   *
+   * 前端不把它做成可勾选项，固定传 false（见 createWarehouse 调用方注释）：
+   * 在途仓不是真仓库 —— 它不参与货位管理，报表统计必须排除，
+   * 否则「在途」与「在库」会被算两遍，总库存凭空翻倍。
+   */
+  isVirtual: boolean;
+}
+
+export interface UpdateWarehousePayload {
+  warehouseName: string;
+}
+
+export async function createWarehouse(payload: CreateWarehousePayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/master-data/warehouses', payload);
+  return data.id;
+}
+
+export async function updateWarehouse(id: number, payload: UpdateWarehousePayload): Promise<void> {
+  await http.put(`/master-data/warehouses/${id}`, payload);
+}
+
+/** 启用/停用仓库。主数据一律停用代替删除（唯一允许物理删除的是 UnitConversion）。 */
+export async function setWarehouseActive(id: number, active: boolean): Promise<void> {
+  await http.patch(`/master-data/warehouses/${id}/active`, null, { params: { active } });
+}
+
 export interface CreatePartnerPayload {
   partnerCode: string;
   partnerName: string;

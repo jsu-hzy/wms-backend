@@ -1,5 +1,3 @@
-using Wms.Contracts.Inventory;
-
 namespace Wms.Application.Inventory;
 
 /// <summary>
