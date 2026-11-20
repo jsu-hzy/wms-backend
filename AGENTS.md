@@ -187,12 +187,12 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 101 / 失败 0 / 跳过 0
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 109 / 失败 0 / 跳过 0
 
 # 一条命令跑完后端验收：构建 + 测试 + 对账 + 报表
 powershell -ExecutionPolicy Bypass -File tools\verify.ps1
 
-# 前端：构建 + 12 条 E2E（自动起停前后端）
+# 前端：构建 + 17 条 E2E（自动起停前后端）
 cd web; npm run build
 cd ..
 
@@ -200,6 +200,11 @@ cd ..
 # （playwright.config.ts 里 reuseExistingServer=true，不杀旧进程就会测到旧代码）
 tools\restart-and-e2e.cmd
 # 只跑某组用例：tools\restart-and-e2e.cmd -Filter "u7"
+
+# 脚本开头会删掉小写的 http_proxy / https_proxy：
+# 代理软件同时导出了大小写两套，Windows 环境名不分大小写，
+# Start-Process（PS 5.1）构造字典时会抛"已添加项"，E2E 直接起不来。
+# 这段清理不要删，删了 E2E 会在"回归 1/4"处静默中断。
 
 # 禁止内联拼 taskkill / Remove-Item / Start-Process 的长命令：
 # 那串会被 CodeBuddy 判为危险命令，每次都要人工点确认。
@@ -221,7 +226,7 @@ M1 ～ M7 与前端 U1 ～ U6 **全部完成**（2026-11-20）。下面是实际
 | M5 库存域 ✅ | 三数量口径、三写入口、分配记录、对账 | `verify.ps1` 对账 0 差异（余额合计 = 流水合计） |
 | M6 出库域 ✅ | 要料 → 分配 → 拣货 → 发货转在途 | 并发压测一 201 一 422；E2E `u3` 证明提交后库存真扣减 |
 | M7 盘点 + 报表 ✅ | 盘点过账 + 三个 `vw_` 报表视图 | E2E `u7`：盘亏过账后对账仍为 0 |
-| 前端 U1 ～ U6 ✅ | 登录/布局/主数据/收货单+建单/拣货/要料单+建单/盘点/看板 | 12 条 E2E 全绿；主 chunk 215 KB（按需引入后） |
+| 前端 U1 ～ U6 ✅ | 登录/布局/主数据/收货单+建单/拣货/要料单+建单/盘点/看板 | 12 条 E2E 全绿（后扩至 17 条）；主 chunk 215 KB（按需引入后） |
 
 设计与取舍的来龙去脉见 `docs/07-关键设计决策.md`。
 

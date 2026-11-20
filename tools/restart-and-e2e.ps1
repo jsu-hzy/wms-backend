@@ -27,6 +27,17 @@ param(
 $log = Join-Path $PSScriptRoot 'e2e-restart.log'
 $err = Join-Path $PSScriptRoot 'e2e-restart.log.err'
 
+# 0. Drop the lowercase proxy variables.
+# Proxy clients export BOTH HTTP_PROXY and http_proxy. Windows treats env names
+# case-insensitively, so Start-Process (5.1) throws "item has already been added"
+# while building its dictionary and the E2E never launches.
+# Removing the lowercase set is enough: the uppercase ones keep working for git/curl.
+foreach ($name in 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy') {
+    if (Test-Path "Env:$name") {
+        Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+    }
+}
+
 # 1. Remove stale logs so a previous failure is not misread as this run.
 foreach ($f in @($log, $err)) {
     if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
