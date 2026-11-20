@@ -189,6 +189,12 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
 D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 119 / 失败 0 / 跳过 0（领域 109 + API 10）
 
+# API 集成测试跑在独立测试库 WmsDb_Test 上，不碰开发库 WmsDb
+# 首次或想重置：tools\create-test-db.ps1（DROP+CREATE+41 表+3 视图，约 7 秒）
+#   · 脚本里库名硬编码为 WmsDb_Test，并有"必须等于 WmsDb_Test""不能等于 WmsDb"两道校验
+#   · WmsApiFactory 还有最后一道：连接串指向 Database=WmsDb 时直接抛异常，拒绝启动
+# 所以"测试把开发库写脏"这条路已经堵死，不需要再靠人工检查。
+
 # 一条命令跑完后端验收：构建 + 测试 + 对账 + 报表
 powershell -ExecutionPolicy Bypass -File tools\verify.ps1
 
@@ -212,7 +218,7 @@ tools\restart-and-e2e.cmd
 
 ### 当前空着的（有意为之）
 
-- `Wms.Api.Tests`：**已重建，共 10 条只读用例** —— 4 条鉴权与校验（401 / 403 / 404 / 422）+ 6 条写入路径负向（重复物料编码、更新目标不存在、停用目标不存在、库区仓库外键缺失、货位库区外键缺失、员工绑定不存在库区），全部断言 422 且相关表行数不变；**写入成功路径（201/204）尚未覆盖**，需要数据隔离方案，这部分仍由 `tools/verify.ps1` + `web/tests/e2e` 间接兜底
+- `Wms.Api.Tests`：**已重建，共 10 条只读用例** —— 4 条鉴权与校验（401 / 403 / 404 / 422）+ 6 条写入路径负向（重复物料编码、更新目标不存在、停用目标不存在、库区仓库外键缺失、货位库区外键缺失、员工绑定不存在库区），全部断言 422 且相关表行数不变；**写入成功路径（201/204）尚未覆盖** —— 数据隔离方案已落地（`docs/08`，测试跑在 `WmsDb_Test`，见 `tools/create-test-db.ps1`），可以先在此之上补 201/204 与并发用例；在此之前这部分仍由 `tools/verify.ps1` + `web/tests/e2e` 间接兜底
 - 发货单 / 接收确认（`ShipmentOrder` / `ShipmentReceipt` 表已建未接）：出库目前止于"转在途仓"，对方接收后如何落账属于跨组织场景，未在 M0 范围
 
 > 现状补充（2026-11-21）：**主数据前端已全部完成**——物料 / 往来单位 / 仓库 / 库区 / 货位 / 员工 六类均可新增-编辑-停用，E2E `u8`~`u12` 覆盖。这一行留在本节只为交接对照，它已不是缺口。
