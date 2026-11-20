@@ -13,6 +13,7 @@ const menus = computed(() => {
     { path: '/master-data/materials', title: '物料', permission: 'masterdata.view' },
     { path: '/master-data/warehouses', title: '仓库库区', permission: 'masterdata.view' },
     { path: '/master-data/partners', title: '往来单位', permission: 'masterdata.view' },
+    { path: '/master-data/employees', title: '员工', permission: 'masterdata.view' },
     { path: '/inbound/receipts', title: '收货单', permission: 'inbound.view' },
     { path: '/outbound/requisitions', title: '要料单', permission: 'outbound.pick.claim' },
     { path: '/outbound/pick-tasks', title: '拣货任务', permission: 'outbound.pick.claim' },

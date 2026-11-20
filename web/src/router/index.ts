@@ -38,6 +38,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '往来单位', permission: 'masterdata.view' }
       },
       {
+        path: 'master-data/employees',
+        name: 'employees',
+        component: () => import('@/views/masterdata/EmployeeList.vue'),
+        meta: { title: '员工', permission: 'masterdata.view' }
+      },
+      {
         path: 'inbound/receipts',
         name: 'receipts',
         component: () => import('@/views/inbound/ReceiptList.vue'),

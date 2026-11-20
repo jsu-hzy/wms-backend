@@ -1,5 +1,12 @@
 import http from './http';
-import type { MaterialListItem, WarehouseDto, PartnerDto, ZoneDto, LocationDto } from './types';
+import type {
+  MaterialListItem,
+  WarehouseDto,
+  PartnerDto,
+  ZoneDto,
+  LocationDto,
+  EmployeeDto
+} from './types';
 
 /**
  * 主数据只读接口。
@@ -28,6 +35,43 @@ export async function listPartners(partnerType?: number, isActive?: boolean): Pr
     params: { partnerType, isActive }
   });
   return data;
+}
+
+export interface CreateEmployeePayload {
+  employeeNo: string;
+  employeeName: string;
+}
+
+export interface UpdateEmployeePayload {
+  employeeName: string;
+}
+
+export async function listEmployees(isActive?: boolean): Promise<EmployeeDto[]> {
+  const { data } = await http.get<EmployeeDto[]>('/master-data/employees', {
+    params: { isActive }
+  });
+  return data;
+}
+
+export async function createEmployee(payload: CreateEmployeePayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/master-data/employees', payload);
+  return data.id;
+}
+
+export async function updateEmployee(id: number, payload: UpdateEmployeePayload): Promise<void> {
+  await http.put(`/master-data/employees/${id}`, payload);
+}
+
+export async function setEmployeeActive(id: number, active: boolean): Promise<void> {
+  await http.patch(`/master-data/employees/${id}/active`, null, { params: { active } });
+}
+
+/**
+ * 设置可作业库区：**整体替换**，不是增量追加。
+ * 传空数组表示收回全部库区权限（调岗、离职前收权都是合法场景）。
+ */
+export async function setEmployeeZones(id: number, zoneIds: number[]): Promise<void> {
+  await http.put(`/master-data/employees/${id}/zones`, { zoneIds });
 }
 
 export interface CreateWarehousePayload {

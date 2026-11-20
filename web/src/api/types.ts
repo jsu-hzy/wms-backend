@@ -54,6 +54,15 @@ export interface LocationDto {
   isActive: boolean;
 }
 
+/** 员工。zoneIds 是可作业库区（PDA 数据权限的落点）。 */
+export interface EmployeeDto {
+  id: number;
+  employeeNo: string;
+  employeeName: string;
+  isActive: boolean;
+  zoneIds: number[];
+}
+
 export interface PartnerDto {
   id: number;
   partnerCode: string;
