@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Wms.Domain.Inventory;
+using Wms.Domain.Stocktake;
 using Wms.Infrastructure.Persistence.Inventory.Configurations;
 
 namespace Wms.Infrastructure.Persistence.Inventory;
@@ -29,6 +30,15 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     /// <summary>库存占用记录。</summary>
     public DbSet<InventoryAllocation> Allocations => Set<InventoryAllocation>();
 
+    /// <summary>盘点计划。</summary>
+    public DbSet<StocktakePlan> StocktakePlans => Set<StocktakePlan>();
+
+    /// <summary>盘点任务。</summary>
+    public DbSet<StocktakeTask> StocktakeTasks => Set<StocktakeTask>();
+
+    /// <summary>盘点明细。</summary>
+    public DbSet<StocktakeLine> StocktakeLines => Set<StocktakeLine>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -37,5 +47,8 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         modelBuilder.ApplyConfiguration(new InventoryBalanceConfiguration());
         modelBuilder.ApplyConfiguration(new InventoryTransactionConfiguration());
         modelBuilder.ApplyConfiguration(new InventoryAllocationConfiguration());
+        modelBuilder.ApplyConfiguration(new StocktakePlanConfiguration());
+        modelBuilder.ApplyConfiguration(new StocktakeTaskConfiguration());
+        modelBuilder.ApplyConfiguration(new StocktakeLineConfiguration());
     }
 }

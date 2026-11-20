@@ -1,4 +1,6 @@
 using Wms.Application.Inventory;
+using Wms.Application.Stocktake;
+using Wms.Contracts.Stocktake;
 
 namespace Wms.Api.Endpoints;
 
@@ -40,6 +42,64 @@ public static class InventoryEndpoints
                 return Results.Ok(await queries.ListBalancesAsync(warehouseId, materialId, size, cancellationToken));
             })
             .WithSummary("库存余额明细（盘点用：带 BalanceId）");
+
+        // ---- 盘点单（有单据、有快照、可查历史） ----
+
+        group.MapPost("/stocktake/plans", async (
+                CreateStocktakePlanRequest request,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+            {
+                var id = await useCases.CreatePlanAsync(request, cancellationToken);
+                return Results.Created($"/api/inventory/stocktake/plans/{id}", new { id });
+            })
+            .WithSummary("建盘点计划（按库区生成任务，并把账面数量打成快照）");
+
+        group.MapGet("/stocktake/plans", async (
+                IStocktakeUseCases useCases,
+                byte? status,
+                int? take,
+                CancellationToken cancellationToken) =>
+                Results.Ok(await useCases.ListAsync(status, Math.Clamp(take ?? 50, 1, 200), cancellationToken)))
+            .WithSummary("盘点计划列表");
+
+        group.MapGet("/stocktake/plans/{id:long}", async (
+                long id,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+            {
+                var dto = await useCases.GetAsync(id, cancellationToken);
+                return dto is null ? Results.NotFound() : Results.Ok(dto);
+            })
+            .WithSummary("盘点计划详情（含任务与明细快照）");
+
+        group.MapPost("/stocktake/plans/{id:long}/start", async (
+                long id,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+            {
+                await useCases.StartAsync(id, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("开始盘点");
+
+        group.MapPost("/stocktake/plans/{id:long}/count", async (
+                long id,
+                RecordCountRequest request,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+            {
+                await useCases.RecordCountAsync(id, request, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("录入某行实盘数量");
+
+        group.MapPost("/stocktake/plans/{id:long}/post", async (
+                long id,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+                Results.Ok(await useCases.PostAsync(id, cancellationToken)))
+            .WithSummary("盘点过账：按快照差异调整库存，计划转已完成");
 
         group.MapPost("/stocktake/post", async (
                 StocktakePostRequest request,

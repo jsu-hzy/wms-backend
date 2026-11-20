@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Wms.Application.Inventory;
-using Wms.Contracts.Inventory;
 
 namespace Wms.Infrastructure.Persistence.Inventory;
 
