@@ -171,14 +171,14 @@ onMounted(async () => {
         <el-table-column label="任务" width="150">
           <template #default="{ row }">{{ row.task.taskNo }}</template>
         </el-table-column>
-        <el-table-column label="库区" width="80" align="center">
-          <template #default="{ row }">{{ row.task.zoneId }}</template>
+        <el-table-column label="库区" width="100" align="center">
+          <template #default="{ row }">{{ catalog.zoneLabel(row.task.zoneId) }}</template>
         </el-table-column>
         <el-table-column label="物料" width="200" show-overflow-tooltip>
           <template #default="{ row }">{{ catalog.materialLabel(row.line.materialId) }}</template>
         </el-table-column>
-        <el-table-column label="货位" width="80" align="center">
-          <template #default="{ row }">{{ row.line.locationId }}</template>
+        <el-table-column label="货位" width="120" align="center">
+          <template #default="{ row }">{{ catalog.locationLabel(row.line.locationId) }}</template>
         </el-table-column>
         <el-table-column label="批次" width="120">
           <template #default="{ row }">{{ row.line.batchNo ?? '—' }}</template>

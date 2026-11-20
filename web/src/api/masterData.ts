@@ -61,6 +61,21 @@ export async function updateMaterial(id: number, payload: UpdateMaterialPayload)
   await http.put(`/master-data/materials/${id}`, payload);
 }
 
+export interface ZoneOption {
+  id: number;
+  zoneCode: string;
+  zoneName: string;
+  warehouseId: number;
+  zoneType: number;
+}
+
+export async function listZones(warehouseId?: number): Promise<ZoneOption[]> {
+  const { data } = await http.get<ZoneOption[]>('/master-data/zones', {
+    params: { warehouseId }
+  });
+  return data;
+}
+
 export interface LocationOption {
   id: number;
   locationCode: string;

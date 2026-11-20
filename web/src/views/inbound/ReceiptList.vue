@@ -11,6 +11,9 @@ import {
 } from '@/api/inbound';
 import { listMaterials, listPartners, listWarehouses, type MaterialListItem, type PartnerDto } from '@/api/masterData';
 import { extractFieldErrors, extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
+
+const catalog = useCatalogStore();
 
 const router = useRouter();
 
@@ -166,7 +169,7 @@ function reset(): void {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadLookups()]);
+  await Promise.all([load(), loadLookups(), catalog.ensureLoaded()]);
 });
 </script>
 
@@ -191,7 +194,9 @@ onMounted(async () => {
 
       <el-table v-loading="loading" :data="rows" class="wms-table" border>
         <el-table-column prop="receiptNo" label="收货单号" width="200" />
-        <el-table-column prop="warehouseId" label="仓库" width="90" align="center" />
+        <el-table-column label="仓库" width="110" align="center">
+          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
+        </el-table-column>
         <el-table-column prop="supplierId" label="供应商" width="100" align="center">
           <template #default="{ row }">{{ row.supplierId ?? '—' }}</template>
         </el-table-column>

@@ -13,6 +13,9 @@ import {
 } from '@/api/outbound';
 import { listMaterials, listWarehouses, type MaterialListItem } from '@/api/masterData';
 import { extractFieldErrors, extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
+
+const catalog = useCatalogStore();
 
 const rows = ref<RequisitionDto[]>([]);
 const materials = ref<MaterialListItem[]>([]);
@@ -179,7 +182,7 @@ async function doRelease(row: RequisitionDto): Promise<void> {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadLookups()]);
+  await Promise.all([load(), loadLookups(), catalog.ensureLoaded()]);
 });
 </script>
 
@@ -208,7 +211,9 @@ onMounted(async () => {
 
       <el-table v-loading="loading" :data="rows" class="wms-table" border>
         <el-table-column prop="requisitionNo" label="要料单号" width="200" />
-        <el-table-column prop="warehouseId" label="仓库" width="90" align="center" />
+        <el-table-column label="仓库" width="110" align="center">
+          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
+        </el-table-column>
         <el-table-column label="优先级" width="100" align="center">
           <template #default="{ row }">
             <el-tag :type="row.priority === 1 ? 'danger' : 'info'" size="small" effect="plain">

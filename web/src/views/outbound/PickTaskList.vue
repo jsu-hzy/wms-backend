@@ -144,7 +144,9 @@ onMounted(async () => {
       <el-table v-loading="loading" :data="rows" class="wms-table" border>
         <el-table-column prop="taskNo" label="任务号" width="170" />
         <el-table-column prop="requisitionNo" label="要料单" width="170" />
-        <el-table-column prop="zoneId" label="库区" width="80" align="center" />
+        <el-table-column label="库区" width="100" align="center">
+          <template #default="{ row }">{{ catalog.zoneLabel(row.zoneId) }}</template>
+        </el-table-column>
         <el-table-column label="物料" width="200" show-overflow-tooltip>
           <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
         </el-table-column>

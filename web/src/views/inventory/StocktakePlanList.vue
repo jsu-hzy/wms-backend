@@ -11,6 +11,9 @@ import {
 } from '@/api/stocktake';
 import { listWarehouses } from '@/api/masterData';
 import { extractFieldErrors, extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
+
+const catalog = useCatalogStore();
 
 const router = useRouter();
 const rows = ref<StocktakePlanDto[]>([]);
@@ -98,7 +101,7 @@ onMounted(async () => {
   } catch {
     // 仓库加载失败只影响建计划的下拉
   }
-  await load();
+  await Promise.all([load(), catalog.ensureLoaded()]);
 });
 </script>
 
@@ -125,7 +128,9 @@ onMounted(async () => {
         <el-table-column prop="planName" label="名称" min-width="140">
           <template #default="{ row }">{{ row.planName ?? '—' }}</template>
         </el-table-column>
-        <el-table-column prop="warehouseId" label="仓库" width="80" align="center" />
+        <el-table-column label="仓库" width="110" align="center">
+          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
+        </el-table-column>
         <el-table-column label="计划日期" width="130" align="center">
           <template #default="{ row }">{{ row.plannedDate }}</template>
         </el-table-column>

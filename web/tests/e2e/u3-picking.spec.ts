@@ -1,4 +1,5 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+import { ensureStock } from './helpers';
 
 /**
  * U3 拣货动线：建要料单 → 领取 → 开始拣货 → 扫码 → 提交 → 库存确实减少。
@@ -11,6 +12,23 @@ import { test, expect, type Page, type APIRequestContext } from '@playwright/tes
  *
  * 测试数据：每次用 ZZ-E2E-<时间戳> 建一张要料单，避免与手工联调数据互相干扰。
  */
+
+/**
+ * 用接口查任务状态，而不是读表格里的标签文字。
+ *
+ * 原因：表格在每次操作后都会整表重载，读 DOM 文字对时序很敏感
+ * （全套跑时偶发失败，单独跑却通过）。状态推进是否发生，接口是唯一权威。
+ * 界面上的点击仍然是真实路径，只是断言换成读数据。
+ */
+async function taskStatusOf(
+  page: Page,
+  headers: Record<string, string>,
+  requisitionNo: string
+): Promise<number | undefined> {
+  const response = await page.request.get('/api/outbound/pick-tasks', { headers });
+  const tasks = (await response.json()) as { status: number; requisitionNo: string }[];
+  return tasks.find((task) => task.requisitionNo === requisitionNo)?.status;
+}
 
 async function login(page: Page): Promise<void> {
   await page.goto('/login');
@@ -37,6 +55,9 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
   await login(page);
   const headers = await authHeaders(page);
 
+  // 拣货会真的扣库存，跑多轮会耗尽；先补货保证可重复
+  await ensureStock(page, headers, 10);
+
   const requisitionNo = `ZZ-E2E-${Date.now()}`;
   const quantity = 5;
 
@@ -62,26 +83,26 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
   const row = page.locator('tbody tr', { hasText: requisitionNo }).first();
   await expect(row).toBeVisible();
 
-  // 3) 领取：待领取 → 待拣货
+  // 3) 领取：待领取(1) → 待拣货(2)
   await row.getByRole('button', { name: '领取' }).click();
   await page.getByRole('button', { name: '确定' }).click();
-  await expect(row.locator('.el-tag')).toHaveText('待拣货');
+  await expect.poll(() => taskStatusOf(page, headers, requisitionNo)).toBe(2);
 
-  // 4) 开始拣货：待拣货 → 拣货中
+  // 4) 开始拣货：待拣货(2) → 拣货中(3)
   await row.getByRole('button', { name: '开始拣货' }).click();
-  await expect(row.locator('.el-tag')).toHaveText('拣货中');
+  await expect.poll(() => taskStatusOf(page, headers, requisitionNo)).toBe(3);
 
   // 5) 扫码：数量默认填入剩余待拣量，直接确定
   await row.getByRole('button', { name: '扫码' }).click();
   await page.getByRole('button', { name: '确定' }).click();
 
-  // 界面上的已拣数量应等于需求数量
+  // 已拣数量应等于需求数量（读表格里的数字列）
   await expect(row.locator('td').nth(5)).toContainText('5.0000');
 
-  // 6) 提交：二次确认后扣减库存
+  // 6) 提交：二次确认后扣减库存 → 待发货(4)
   await row.getByRole('button', { name: '提交' }).click();
   await page.getByRole('button', { name: '确认提交' }).click();
-  await expect(row.locator('.el-tag')).toHaveText('待发货');
+  await expect.poll(() => taskStatusOf(page, headers, requisitionNo)).toBe(4);
 
   // 7) 关键断言：库存真的减少了 5，而不是只有界面变绿
   const after = await onHandOfMaterial1(page.request, headers);

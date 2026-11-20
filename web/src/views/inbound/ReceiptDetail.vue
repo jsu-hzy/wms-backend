@@ -157,7 +157,7 @@ onMounted(async () => {
     <div class="wms-panel" v-loading="loading">
       <el-descriptions v-if="receipt" :column="4" border size="small">
         <el-descriptions-item label="单号">{{ receipt.receiptNo }}</el-descriptions-item>
-        <el-descriptions-item label="仓库">{{ receipt.warehouseId }}</el-descriptions-item>
+        <el-descriptions-item label="仓库">{{ catalog.warehouseLabel(receipt.warehouseId) }}</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ receipt.supplierId ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="到货时间">
           {{ receipt.actualArrivalAt?.replace('T', ' ').slice(0, 19) ?? '—' }}

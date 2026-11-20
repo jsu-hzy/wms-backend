@@ -143,7 +143,9 @@ onMounted(load);
         <el-table-column label="物料" width="200" show-overflow-tooltip>
           <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
         </el-table-column>
-        <el-table-column prop="warehouseId" label="仓库" width="90" align="center" />
+        <el-table-column label="仓库" width="110" align="center">
+          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
+        </el-table-column>
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
             <el-tag :type="STOCK_STATUS_TAG[row.status] ?? 'info'" size="small">
@@ -195,7 +197,9 @@ onMounted(load);
         <el-table-column label="物料" width="200" show-overflow-tooltip>
           <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
         </el-table-column>
-        <el-table-column prop="warehouseId" label="仓库" width="90" align="center" />
+        <el-table-column label="仓库" width="110" align="center">
+          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
+        </el-table-column>
         <el-table-column label="类型" width="130" align="center">
           <template #default="{ row }">{{ MOVE_TYPE_LABEL[row.moveType] ?? row.moveType }}</template>
         </el-table-column>

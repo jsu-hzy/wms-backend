@@ -194,7 +194,15 @@ powershell -ExecutionPolicy Bypass -File tools\verify.ps1
 
 # 前端：构建 + 12 条 E2E（自动起停前后端）
 cd web; npm run build
-powershell -ExecutionPolicy Bypass -File ..\tools\run-e2e.ps1
+cd ..
+
+# E2E 唯一入口：先释放 5173/5199 再跑
+# （playwright.config.ts 里 reuseExistingServer=true，不杀旧进程就会测到旧代码）
+tools\restart-and-e2e.cmd
+# 只跑某组用例：tools\restart-and-e2e.cmd -Filter "u7"
+
+# 禁止内联拼 taskkill / Remove-Item / Start-Process 的长命令：
+# 那串会被 CodeBuddy 判为危险命令，每次都要人工点确认。
 ```
 
 ### 当前空着的（有意为之）

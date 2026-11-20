@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { authHeaders, ensureStock } from './helpers';
 
 /**
  * U5 要料单建单：界面建单 → 库存自动分配 → 拣货任务自动生成。
@@ -22,6 +23,9 @@ async function login(page: Page): Promise<void> {
 
 test('界面建要料单：分配库存并自动生成拣货任务', async ({ page }) => {
   await login(page);
+
+  // 出库用例会真的扣库存，先确保有货可分配
+  await ensureStock(page, await authHeaders(page), 10);
 
   const requisitionNo = `ZZ-UI-${Date.now()}`;
 
