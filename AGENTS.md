@@ -183,7 +183,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
 | **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
-**健康基线（2026-11-17 复验，交接时对照）**
+**健康基线（2026-11-21 全量回归复验，交接时对照）**
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
@@ -214,6 +214,9 @@ tools\restart-and-e2e.cmd
 
 - `Wms.Api.Tests`：集成测试尚未重建。当前用两套脚本代替：`tools/verify.ps1`（后端验收）+ `web/tests/e2e`（浏览器动线），覆盖面已经包含"接口 + 界面 + 库存正确性"
 - 发货单 / 接收确认（`ShipmentOrder` / `ShipmentReceipt` 表已建未接）：出库目前止于"转在途仓"，对方接收后如何落账属于跨组织场景，未在 M0 范围
+
+> 现状补充（2026-11-21）：**主数据前端已全部完成**——物料 / 往来单位 / 仓库 / 库区 / 货位 / 员工 六类均可新增-编辑-停用，E2E `u8`~`u12` 覆盖。这一行留在本节只为交接对照，它已不是缺口。
+
 ---
 
 ## 8. 后续模块排期
