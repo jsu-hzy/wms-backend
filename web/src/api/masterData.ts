@@ -30,6 +30,32 @@ export async function listPartners(partnerType?: number, isActive?: boolean): Pr
   return data;
 }
 
+export interface CreatePartnerPayload {
+  partnerCode: string;
+  partnerName: string;
+  partnerType: number;
+  contactPerson?: string | null;
+  contactPhone?: string | null;
+  address?: string | null;
+}
+
+export interface UpdatePartnerPayload {
+  partnerName: string;
+  partnerType: number;
+  contactPerson?: string | null;
+  contactPhone?: string | null;
+  address?: string | null;
+}
+
+export async function createPartner(payload: CreatePartnerPayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/master-data/partners', payload);
+  return data.id;
+}
+
+export async function updatePartner(id: number, payload: UpdatePartnerPayload): Promise<void> {
+  await http.put(`/master-data/partners/${id}`, payload);
+}
+
 export interface CreateMaterialPayload {
   materialCode: string;
   materialName: string;
