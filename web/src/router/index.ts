@@ -63,9 +63,15 @@ const routes: RouteRecordRaw[] = [
       },
       {
         path: 'inventory/stocktake',
-        name: 'stocktake',
-        component: () => import('@/views/inventory/StocktakeView.vue'),
-        meta: { title: '库存盘点', permission: 'inventory.view' }
+        name: 'stocktake-plans',
+        component: () => import('@/views/inventory/StocktakePlanList.vue'),
+        meta: { title: '盘点计划', permission: 'inventory.view' }
+      },
+      {
+        path: 'inventory/stocktake/:id',
+        name: 'stocktake-detail',
+        component: () => import('@/views/inventory/StocktakePlanDetail.vue'),
+        meta: { title: '盘点单', permission: 'inventory.view' }
       },
       {
         path: 'reports/inventory',
