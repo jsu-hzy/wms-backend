@@ -179,7 +179,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | **M4 入库域（已完成）** | 收货单聚合 + 行三段状态机；收单/行/上架任务三表映射（`InboundDbContext`，**无库存 DbSet**）；建单/列表/详情/点收/开检/质检/上架/取消 8 个端点；上架经 `IInboundStockWriter` 写两条流水 |
 | **M5 库存域（已完成）** | `Label` / `InventoryBalance`（以 LabelId 为身份）/ `InventoryTransaction`（只增不改）/ `InventoryAllocation` 四表；三数量口径 `Available = OnHand - Allocated - Frozen`；`IInboundStockWriter` + `IOutboundStockWriter` + `IStocktakeStockWriter` 三个写入口；对账 `GET /api/inventory/reconcile`（实测 0 差异）；余额明细 `GET /api/inventory/balances` |
 | **M6 出库域（已完成）** | 要料单 + 行、`PickTask`；分配（FIFO、批量单事务）/ 释放 / 孤儿占用巡检 / 拣货领取·开始·扫码·提交 / 发货转在途虚仓；**并发压测**：两个请求各要 100（可用 178）→ 一 201 一 422，不超卖 |
-| **M7 盘点 + 报表（已完成）** | 盘点过账 `POST /api/inventory/stocktake/post`（整单一个事务、幂等、盘亏后不得低于已分配）；三个报表视图 `vw_InventoryOnHand` / `vw_InventoryTransactionDaily` / `vw_PickTaskProgress` + 只查视图的报表接口 |
+| **M7 盘点 + 报表（部分完成）** | ✅ 盘点过账 `POST /api/inventory/stocktake/post`（整单一个事务、幂等、盘亏后不得低于已分配）+ `GET /api/inventory/balances` + 前端盘点页；✅ 三个报表视图 `vw_InventoryOnHand` / `vw_InventoryTransactionDaily` / `vw_PickTaskProgress` + 只查视图的报表接口。⚠️ **`StocktakeTask` / `StocktakeLine` 两表未映射**（库中 0 行）：盘点单号与实盘明细只存在于前端内存，**不落库** → 没有盘点历史、不能中途保存、不能分库区分单盘点、`RecheckQuantity`/`RecheckedBy` 等复核字段闲置 |
 | **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
 | **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
