@@ -1,31 +1,37 @@
+:setvar DbName "WmsDb"
 /* ============================================================================
    01-master.sql  ·  WMS 主数据域（M0）
    ----------------------------------------------------------------------------
-   执行顺序：01 → 02 → 03 → 04 → 05 → 06(seed)
-   执行命令：
-     sqlcmd -S . -E -f 65001 -i 01-master.sql -b
+   执行顺序：01 → 02 → 03 → 04 → 05 → 06(seed) → 07(report views)
 
-   ⚠️ 本脚本会【删除并重建】WmsDb，仅用于开发环境。
-      生产环境必须改用增量迁移脚本，由 DBA 审核后执行。
+   库名占位：$(DbName)
+     · 默认值由首行 :setvar 提供，所以原来的命令一个字都不用改：
+         sqlcmd -S . -E -f 65001 -i 01-master.sql -b
+     · 要建到别的库（如 WmsDb_Test），用 tools/create-test-db.ps1。
+       它执行时会忽略 :setvar 行、自己替换占位符 —— 因为 sqlcmd 的 :setvar
+       会覆盖命令行 -v 传入的值，靠 -v 切库在这里是行不通的。
+
+  ⚠️ 本脚本会【删除并重建】$(DbName)，仅用于开发/测试环境。
+     生产环境必须改用增量迁移脚本，由 DBA 审核后执行。
    ============================================================================ */
 
 USE master;
 GO
 
-IF DB_ID('WmsDb') IS NOT NULL
+IF DB_ID(N'$(DbName)') IS NOT NULL
 BEGIN
-    ALTER DATABASE WmsDb SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-    DROP DATABASE WmsDb;
+    ALTER DATABASE [$(DbName)] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [$(DbName)];
 END
 GO
 
-CREATE DATABASE WmsDb;
+CREATE DATABASE [$(DbName)];
 GO
 
-ALTER DATABASE WmsDb SET RECOVERY SIMPLE;   -- 开发环境用简单恢复模式，避免日志暴涨
+ALTER DATABASE [$(DbName)] SET RECOVERY SIMPLE;   -- 开发环境用简单恢复模式，避免日志暴涨
 GO
 
-USE WmsDb;
+USE [$(DbName)];
 GO
 
 
