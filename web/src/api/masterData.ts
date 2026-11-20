@@ -30,6 +30,37 @@ export async function listPartners(partnerType?: number, isActive?: boolean): Pr
   return data;
 }
 
+export interface CreateMaterialPayload {
+  materialCode: string;
+  materialName: string;
+  baseUnitCode: string;
+  isBatchManaged: boolean;
+  isShelfLifeManaged: boolean;
+  isInspectionExempt: boolean;
+  safetyStock: number;
+  specification?: string | null;
+  categoryCode?: string | null;
+  remark?: string | null;
+}
+
+export interface UpdateMaterialPayload {
+  materialName: string;
+  isInspectionExempt: boolean;
+  safetyStock: number;
+  specification?: string | null;
+  categoryCode?: string | null;
+  remark?: string | null;
+}
+
+export async function createMaterial(payload: CreateMaterialPayload): Promise<number> {
+  const { data } = await http.post<{ id: number }>('/master-data/materials', payload);
+  return data.id;
+}
+
+export async function updateMaterial(id: number, payload: UpdateMaterialPayload): Promise<void> {
+  await http.put(`/master-data/materials/${id}`, payload);
+}
+
 export interface LocationOption {
   id: number;
   locationCode: string;
