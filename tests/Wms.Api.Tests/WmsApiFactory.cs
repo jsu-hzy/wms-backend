@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Data.SqlClient;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,22 +36,53 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
     /// </summary>
     private static readonly Lazy<string> TestConnectionString = new(ResolveTestConnectionString);
 
+    /// <summary>测试库名（与 tools/create-test-db.ps1 里的硬编码保持一致）。</summary>
+    private const string TestDatabaseName = "WmsDb_Test";
+
     /// <summary>
-    /// 把应用的连接串换成测试库。
+    /// 在**任何宿主被创建之前**把连接串写进进程环境变量。
     ///
-    /// 这是唯一的改动点：不去改 Program.cs、不去改 appsettings.json，
-    /// 只在测试宿主里覆盖配置项 ConnectionStrings:WmsDb。
-    /// EnvironmentName 设为 Test，日志级别等也随 appsettings.Test.json 走。
+    /// 为什么不能用 ConfigureWebHost + ConfigureAppConfiguration？
+    /// 本项目是 minimal hosting（WebApplication.CreateBuilder），Program.cs 在
+    /// builder.Build() 之前就读了 ConnectionStrings:WmsDb。工厂注入的配置源
+    /// 生效得太晚，Program 已经拿到 appsettings.json 里的开发库连接串 ——
+    /// 结果是"配置看着改对了，实际写进了开发库"（本轮真实踩到：Material 10→25）。
+    /// 环境变量是 CreateBuilder 默认就加载的源，且早于任何配置读取，才可靠。
     /// </summary>
+    static WmsApiFactory()
+    {
+        Environment.SetEnvironmentVariable("ConnectionStrings__WmsDb", TestConnectionString.Value);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Test");
+    }
 
-        builder.ConfigureAppConfiguration((_, configuration) =>
-            configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:WmsDb"] = TestConnectionString.Value
-            }));
+    /// <summary>
+    /// 连上之后核对"到底连的是哪个库"。
+    ///
+    /// 不信任配置、直接问数据库 DB_NAME()：这类错误的可怕之处是**测试全绿**，
+    /// 只是数据写错了地方。宁可每次建客户端多一次往返，也不要沉默地写脏开发库。
+    /// </summary>
+    private void EnsureConnectedToTestDatabase()
+    {
+        var connectionString = Services.GetRequiredService<IConfiguration>()
+            .GetConnectionString("WmsDb")
+            ?? throw new InvalidOperationException("配置里没有 ConnectionStrings:WmsDb。");
+
+        using var connection = new SqlConnection(connectionString);
+        connection.Open();
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT DB_NAME()";
+        var actual = command.ExecuteScalar() as string ?? "(unknown)";
+
+        if (!string.Equals(actual, TestDatabaseName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"测试宿主连到了 [{actual}]，不是 [{TestDatabaseName}]。拒绝继续，避免写脏开发库。");
+        }
     }
 
     private static string ResolveTestConnectionString()
@@ -96,6 +128,8 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
     /// <summary>带指定权限点构造客户端；不传权限点表示"已登录但无任何权限"。</summary>
     public HttpClient CreateClientWithPermissions(params string[] permissions)
     {
+        EnsureConnectedToTestDatabase();
+
         var client = CreateClient();
         client.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", IssueToken(permissions));
