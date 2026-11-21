@@ -36,7 +36,12 @@ test('新建物料并在列表中可见', async ({ page }) => {
 
   await expect(dialog).toBeHidden();
 
-  // 列表里能找到这条（默认按 Id 倒序，新数据在前）
+  // 用搜索框定位刚建的这条 —— 不能指望它出现在第一页：
+  // 后端按「物料编码」升序返回，前端每页 20 条；累积到 20 条以上后，
+  // ZZ- 开头的编码排在最后，会落到第二页（曾因此假失败）。
+  await page.getByPlaceholder('物料编码或名称').fill(code);
+  await page.getByRole('button', { name: '查询' }).click();
+
   const row = page.locator('tbody tr', { hasText: code }).first();
   await expect(row).toBeVisible();
   await expect(row.getByText('启用')).toBeVisible();
