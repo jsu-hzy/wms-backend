@@ -187,7 +187,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 124 / 失败 0 / 跳过 0（领域 109 + API 15）
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 127 / 失败 0 / 跳过 0（领域 112 + API 15）
 
 # API 集成测试跑在独立测试库 WmsDb_Test 上，不碰开发库 WmsDb
 # 首次或想重置：tools\create-test-db.ps1（DROP+CREATE+41 表+3 视图，约 7 秒）

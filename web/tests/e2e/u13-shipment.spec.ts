@@ -124,16 +124,23 @@ test('发货：货转入在途仓，全库合计回升，重复发货被拒', as
   expect(transitAfter).toBeCloseTo(transitBefore + quantity, 4);
   expect(totalAfter).toBeCloseTo(totalBefore + quantity, 4);
 
-  // 6) 重复发货必须被拒：否则在途仓会被记两次，货凭空多出一份
+  // 6) 单据状态必须跟着推进到「待接收(5)」：
+  //    停在「待发货」的话，看板上"还等着发"的单里会混进已经在途的
+  const afterShip = await page.request.get(`/api/outbound/requisitions/${requisitionId}`, { headers });
+  expect(((await afterShip.json()) as { status: number }).status).toBe(5);
+
+  // 7) 重复发货必须被拦：界面不再提供该动作，接口层也必须拒绝
+  //    （否则在途仓会被记两次，货凭空多出一份）
   await page.reload();
   await page.getByRole('menuitem', { name: '要料单' }).click();
 
   const sameRow = page.locator('tbody tr', { hasText: requisitionNo }).first();
   await expect(sameRow).toBeVisible();
-  await sameRow.getByRole('button', { name: '发货' }).click();
-  await page.getByRole('button', { name: '确认发货' }).click();
+  await expect(sameRow).toContainText('待接收');
+  await expect(sameRow.getByRole('button', { name: '发货' })).toHaveCount(0);
 
-  await expect(page.getByText(/已转在途/)).toBeVisible();
+  const reship = await page.request.post(`/api/outbound/requisitions/${requisitionId}/ship`, { headers });
+  expect(reship.status()).toBe(422);
 
   // 失败后数据不能被改动
   const rowsFinal = await onHandRows(page.request, headers);

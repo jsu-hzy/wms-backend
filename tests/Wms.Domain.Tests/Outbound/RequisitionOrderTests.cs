@@ -162,4 +162,55 @@ public sealed class RequisitionOrderTests
         // 再分配就等于替客户多占了别人的货
         Assert.Throws<DomainException>(() => order.RecordAllocation(1, Quantity.Of(1m)));
     }
+
+    /// <summary>造一张推进到「待发货」的单据（全部分配 + 全部拣完）。</summary>
+    private static RequisitionOrder ReadyToShipOrder()
+    {
+        var order = NewOrder();
+        var line = order.AddLine(1, "KG", Quantity.Of(10m));
+        SetLineId(line, 401);
+        order.RecordAllocation(1, Quantity.Of(10m));
+        order.MarkAllocated();
+        order.RecordPicked(401, Quantity.Of(10m));   // 全部拣完 → ToShip
+
+        return order;
+    }
+
+    [Fact]
+    public void 待发货的单据发货后转为待接收()
+    {
+        var order = ReadyToShipOrder();
+        Assert.Equal(RequisitionOrderStatus.ToShip, order.Status);
+
+        order.MarkShipped();
+
+        // 「待接收」这个状态一直存在但从没被使用；不推进的话，
+        // 看板上"还等着发"的单里会混着一批已经在途的
+        Assert.Equal(RequisitionOrderStatus.ToReceive, order.Status);
+    }
+
+    [Fact]
+    public void 还没拣完的单据不能标记已发货()
+    {
+        var order = NewOrder();
+        var line = order.AddLine(1, "KG", Quantity.Of(10m));
+        SetLineId(line, 501);
+        order.RecordAllocation(1, Quantity.Of(10m));
+        order.MarkAllocated();   // 状态 = 已分配(2)
+
+        var ex = Assert.Throws<DomainException>(() => order.MarkShipped());
+
+        Assert.Contains("待发货", ex.Message);
+    }
+
+    [Fact]
+    public void 重复标记已发货应被拒绝()
+    {
+        var order = ReadyToShipOrder();
+        order.MarkShipped();
+
+        // 第二次调用说明上游没做幂等；领域层必须拦住，
+        // 否则状态可能被推回/跳过，看板统计就乱了
+        Assert.Throws<DomainException>(() => order.MarkShipped());
+    }
 }

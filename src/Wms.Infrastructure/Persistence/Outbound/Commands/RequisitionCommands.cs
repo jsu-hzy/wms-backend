@@ -173,8 +173,15 @@ internal sealed class RequisitionCommands(
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
             ?? throw new DomainException($"要料单 {id} 不存在。");
 
-        // 发货只动库存（转入在途仓），单据状态推进留给后续的"接收确认"环节
+        // 先动库存（库存域自己的事务），成功后再推进单据状态：
+        // 反过来会出现"单据说已发货、货还在货架上"，比状态不推进更糟
         await _stockWriter.ShipToTransitAsync(order.RequisitionNo, cancellationToken);
+
+        // 待发货(4) → 待接收(5)：不推进的话，看板上"还等着发"的单里
+        // 会混进已经在途的，计划员只能靠记忆分辨
+        order.MarkShipped();
+
+        await _db.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<RequisitionDto?> GetAsync(long id, CancellationToken cancellationToken)

@@ -25,7 +25,8 @@ test('界面建要料单：分配库存并自动生成拣货任务', async ({ pa
   await login(page);
 
   // 出库用例会真的扣库存，先确保有货可分配
-  await ensureStock(page, await authHeaders(page), 10);
+  const headers = await authHeaders(page);
+  await ensureStock(page, headers, 10);
 
   const requisitionNo = `ZZ-UI-${Date.now()}`;
 
@@ -64,4 +65,20 @@ test('界面建要料单：分配库存并自动生成拣货任务', async ({ pa
   await page.getByRole('menuitem', { name: '拣货任务' }).click();
   await expect(page).toHaveURL(/\/outbound\/pick-tasks/);
   await expect(page.locator('tbody tr', { hasText: requisitionNo }).first()).toBeVisible();
+
+  // 3) 用完必须释放占用。
+  //    这条单不会被拣货，若不释放，每跑一轮就永久锁死 3 个可用库存；
+  //    几十轮之后其它用例集体 422「可用库存不足」（本项目真实发生过：
+  //    可用 6 / 已分配 161，u3、u5 同时挂掉）。
+  //    单据是界面建的，没有直接返回 Id，这里按单号从列表里取。
+  const list = await page.request.get('/api/outbound/requisitions?take=200', { headers });
+  const created = ((await list.json()) as { id: number; requisitionNo: string }[])
+    .find((item) => item.requisitionNo === requisitionNo);
+
+  expect(created, `未找到刚建的要料单 ${requisitionNo}`).toBeTruthy();
+
+  const released = await page.request.post(`/api/outbound/requisitions/${created!.id}/release`, {
+    headers
+  });
+  expect(released.status(), await released.text()).toBe(204);
 });

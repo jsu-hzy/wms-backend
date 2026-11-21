@@ -227,6 +227,24 @@ public sealed class RequisitionOrder : AuditedEntity
     }
 
     /// <summary>
+    /// 标记已发货：待发货(4) → 待接收(5)。
+    ///
+    /// 为什么状态必须跟着动？
+    /// 发货只改库存（实体仓 → 在途虚仓），单据若停在「待发货」，
+    /// 看板上"还等着发"的单里会混进一批已经在路上的 —— 计划员只能靠记忆分辨。
+    /// 「待接收(5)」这个状态本来就在枚举里，一直没被使用。
+    /// </summary>
+    public void MarkShipped()
+    {
+        if (Status != RequisitionOrderStatus.ToShip)
+        {
+            throw new DomainException($"单据当前为 {Status}，只有待发货状态可以发货。");
+        }
+
+        Status = RequisitionOrderStatus.ToReceive;
+    }
+
+    /// <summary>
     /// 释放全部占用：撤销分配，单据回到「新建」。
     ///
     /// 为什么不设一个「已取消」状态？
