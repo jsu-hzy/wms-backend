@@ -219,8 +219,13 @@ public sealed class RequisitionOrder : AuditedEntity
             Status = RequisitionOrderStatus.Picking;
         }
 
-        // 全部行都拣完才算待发货：少一行没拣就发出去，现场会缺料
-        if (_lines.All(x => x.Status is RequisitionLineStatus.Picked or RequisitionLineStatus.Received))
+        // 全部行都拣完才算待发货：少一行没拣就发出去，现场会缺料。
+        //
+        // 但只在「已分配 / 拣货中」时推进：单据一旦发货（待接收）或已完成，
+        // 后到的拣货回写不能把状态拉回去，否则看板上"待发货"会重新出现，
+        // 计划员以为还要再发一次（R09）。
+        if (Status is (RequisitionOrderStatus.Allocated or RequisitionOrderStatus.Picking)
+            && _lines.All(x => x.Status is RequisitionLineStatus.Picked or RequisitionLineStatus.Received))
         {
             Status = RequisitionOrderStatus.ToShip;
         }

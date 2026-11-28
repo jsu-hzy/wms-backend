@@ -213,4 +213,27 @@ public sealed class RequisitionOrderTests
         // 否则状态可能被推回/跳过，看板统计就乱了
         Assert.Throws<DomainException>(() => order.MarkShipped());
     }
+
+    [Fact]
+    public void 已发货的单_后到的拣货回写不能把状态拉回待发货()
+    {
+        var order = NewOrder();
+        var line = order.AddLine(1, "KG", Quantity.Of(10m));
+        SetLineId(line, 601);
+        order.RecordAllocation(1, Quantity.Of(10m));
+        order.MarkAllocated();
+
+        // 分两批拣（跨库区会拆成两张任务单，先后提交）
+        order.RecordPicked(601, Quantity.Of(5m));
+        Assert.Equal(RequisitionOrderStatus.ToShip, order.Status);
+
+        order.MarkShipped();
+        Assert.Equal(RequisitionOrderStatus.ToReceive, order.Status);
+
+        order.RecordPicked(601, Quantity.Of(5m));
+
+        // 后到的回写只能补数量，不能把状态倒退；
+        // 否则看板上"待发货"重新出现，计划员会以为还要再发一次（R09）
+        Assert.Equal(RequisitionOrderStatus.ToReceive, order.Status);
+    }
 }

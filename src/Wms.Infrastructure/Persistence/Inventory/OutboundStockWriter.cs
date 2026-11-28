@@ -128,9 +128,17 @@ internal sealed class OutboundStockWriter(
                         $"占用记录 {allocation.Id} 指向的余额 {allocation.BalanceId} 不存在，数据已损坏。");
                 }
 
-                // 先回退余额上的分配量，再把占用记录置为已释放 —— 两者必须成对，
-                // 只做一边就会出现"余额说占着、占用表说放了"的永久错位。
-                balance.Release(allocation.Quantity);
+                // 只回退**尚未消耗**的部分：已拣出去的货已经变成出库，
+                // 按全额释放会把余额的已分配量放到负数（R08）。
+                // 旧实现 release(allocation.Quantity) 在"拣了一半再释放"时
+                // 要么抛异常、要么把别人的占用一起放掉。
+                var remaining = allocation.Quantity.Value - allocation.ConsumedQuantity.Value;
+
+                if (remaining > 0m)
+                {
+                    balance.Release(Quantity.Of(remaining));
+                }
+
                 allocation.Release(now);
             }
 

@@ -156,8 +156,13 @@ internal sealed class RequisitionCommands(
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
             ?? throw new DomainException($"要料单 {id} 不存在。");
 
-        // 先释放库存（库存域事务），再回写单据：
-        // 反过来会出现"单据说没占、库存还占着"，可用量长期偏小且没人发现。
+        // 先做领域校验（状态、行是否已拣），**通过后**再动库存。
+        // 反过来（旧实现）：库存已经释放、单据却因为状态不符抛 422 ——
+        // 单据还显示"已分配"，占用量却没了，可用量凭空变多（R08 的第二半）。
+        // 这里只在内存里改单据，save 放在库存释放成功之后，失败则整体不落库。
+        order.ReleaseAllocations();
+
+        // 再释放库存（库存域事务）：此时已经确认单据允许释放
         var released = await _stockWriter.ReleaseAsync(order.RequisitionNo, cancellationToken);
 
         if (released == 0)
@@ -165,7 +170,6 @@ internal sealed class RequisitionCommands(
             throw new DomainException($"要料单 {order.RequisitionNo} 没有可释放的占用记录。");
         }
 
-        order.ReleaseAllocations();
         await _db.SaveChangesAsync(cancellationToken);
     }
 

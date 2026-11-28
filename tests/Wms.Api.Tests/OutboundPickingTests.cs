@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Wms.Application.Outbound;
 using Wms.Infrastructure.Persistence.Inventory;
 
 namespace Wms.Api.Tests;
@@ -113,6 +114,85 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         Assert.Equal(before - quantity, await OnHandAsync(client, materialId));
     }
 
+    [Fact]
+    public async Task 拣货中释放被拒_且不得提前放掉库存()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialA = await CreateStockedMaterialAsync(client, 10m);
+        var materialB = await CreateStockedMaterialAsync(client, 10m);
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await client.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(client),
+            lines = new[]
+            {
+                new { materialId = materialA, unitCode = "KG", requestedQuantity = 3m },
+                new { materialId = materialB, unitCode = "KG", requestedQuantity = 2m }
+            }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var requisitionId = (await created.Content.ReadFromJsonAsync<CreatedId>())!.Id;
+
+        // 只拣第 1 行 → 单据进入「拣货中」，此时释放应当被拒
+        var tasks = await TasksOfAsync(client, requisitionNo);
+        await PickAsync(client, tasks.Single(x => x.MaterialId == materialA).Id, 3m);
+
+        var allocatedBefore = await AllocatedAsync(client, materialB);
+
+        var release = await client.PostAsync($"{RequisitionsPath}/{requisitionId}/release", null);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, release.StatusCode);
+
+        // 关键：被拒时第 2 行的占用必须原样还在。
+        // 旧实现先释放库存、再校验单据状态，结果 422 了但库存已经被放掉（R08）
+        Assert.Equal(allocatedBefore, await AllocatedAsync(client, materialB));
+        Assert.Equal(2m, await AllocatedAsync(client, materialB));
+    }
+
+    [Fact]
+    public async Task 部分消耗后释放_只回退未消耗的数量()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialId = await CreateStockedMaterialAsync(client, 10m);
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await client.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(client),
+            lines = new[] { new { materialId, unitCode = "KG", requestedQuantity = 5m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        // 直接调库存写入口模拟“拣了 2 件、单据还没提交”的中间态
+        using var scope = factory.Services.CreateScope();
+        var writer = scope.ServiceProvider.GetRequiredService<IOutboundStockWriter>();
+
+        await writer.IssueOutAsync(
+            new IssueOutRequest(materialId, 2m, requisitionNo, 1),
+            CancellationToken.None);
+
+        var released = await writer.ReleaseAsync(requisitionNo, CancellationToken.None);
+
+        Assert.Equal(1, released);
+
+        var rows = await client.GetFromJsonAsync<List<BalanceRow>>(
+            $"/api/inventory/balances?materialId={materialId}");
+
+        var list = rows!;
+
+        // 现存 8（已拣 2 件）、已分配 0（剩余 3 件已释放）、可用 8
+        Assert.Equal(8m, list.Sum(x => x.OnHand));
+        Assert.Equal(0m, list.Sum(x => x.Allocated));
+        Assert.Equal(8m, list.Sum(x => x.Available));
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>
@@ -196,6 +276,14 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         return rows!.Sum(x => x.OnHand);
     }
 
+    private static async Task<decimal> AllocatedAsync(HttpClient client, long materialId)
+    {
+        var rows = await client.GetFromJsonAsync<List<BalanceRow>>(
+            $"/api/inventory/balances?materialId={materialId}");
+
+        return rows!.Sum(x => x.Allocated);
+    }
+
     /// <summary>直接读流水：验证"扣的是哪种物料、扣了多少"，接口层没有原始流水列表。</summary>
     private async Task<List<decimal>> PickOutsAsync(long materialId)
     {
@@ -215,7 +303,7 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
 
     private sealed record TaskRow(long Id, string RequisitionNo, long MaterialId);
 
-    private sealed record BalanceRow(decimal OnHand);
+    private sealed record BalanceRow(decimal OnHand, decimal Allocated, decimal Available);
 
     private sealed record WarehouseRow(long Id, long WarehouseId, bool IsVirtual);
 
