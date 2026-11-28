@@ -193,13 +193,120 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         Assert.Equal(8m, list.Sum(x => x.Available));
     }
 
+    [Fact]
+    public async Task 扫错物料标签被拒_且不累加已拣数量()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var stockA = await CreateStockedWithLabelAsync(client, 5m);
+        var stockB = await CreateStockedWithLabelAsync(client, 5m);
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await client.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(client),
+            lines = new[] { new { materialId = stockA.MaterialId, unitCode = "KG", requestedQuantity = 5m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var task = (await TasksOfAsync(client, requisitionNo)).Single();
+
+        await client.PostAsync($"{TasksPath}/{task.Id}/claim?operatorId=1", null);
+        await client.PostAsync($"{TasksPath}/{task.Id}/start", null);
+
+        // 扫 B 的标签 → 422
+        var wrongLabel = await client.PostAsync(
+            $"{TasksPath}/{task.Id}/scan?quantity=5&labelCode={stockB.LabelCode}", null);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongLabel.StatusCode);
+
+        // 扫对的标签 → 204；能成功说明上一次失败没有把已拣数量加上去
+        var rightLabel = await client.PostAsync(
+            $"{TasksPath}/{task.Id}/scan?quantity=5&labelCode={stockA.LabelCode}", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, rightLabel.StatusCode);
+    }
+
+    [Fact]
+    public async Task 部分拣货提交后_剩余占用自动释放()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialId = await CreateStockedMaterialAsync(client, 10m);
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await client.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(client),
+            lines = new[] { new { materialId, unitCode = "KG", requestedQuantity = 10m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        var task = (await TasksOfAsync(client, requisitionNo)).Single();
+
+        await client.PostAsync($"{TasksPath}/{task.Id}/claim?operatorId=1", null);
+        await client.PostAsync($"{TasksPath}/{task.Id}/start", null);
+        await client.PostAsync($"{TasksPath}/{task.Id}/scan?quantity=6", null);
+        var submit = await client.PostAsync($"{TasksPath}/{task.Id}/submit", null);
+
+        Assert.Equal(HttpStatusCode.NoContent, submit.StatusCode);
+
+        var rows = await client.GetFromJsonAsync<List<BalanceRow>>(
+            $"/api/inventory/balances?materialId={materialId}");
+
+        var list = rows!;
+
+        // 拣了 6：现存 4；没拣的 4 必须放回可用，而不是一直锁在分配里
+        Assert.Equal(4m, list.Sum(x => x.OnHand));
+        Assert.Equal(0m, list.Sum(x => x.Allocated));
+        Assert.Equal(4m, list.Sum(x => x.Available));
+    }
+
+    [Fact]
+    public async Task 未到待发货就发货_被拒且库存不动()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialId = await CreateStockedMaterialAsync(client, 5m);
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await client.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(client),
+            lines = new[] { new { materialId, unitCode = "KG", requestedQuantity = 5m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var requisitionId = (await created.Content.ReadFromJsonAsync<CreatedId>())!.Id;
+
+        // 单据还在「已分配」：此时发货必须被拒，且不能把货挪进在途仓（R07）
+        var ship = await client.PostAsync($"{RequisitionsPath}/{requisitionId}/ship", null);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, ship.StatusCode);
+        Assert.Equal(5m, await OnHandAsync(client, materialId));
+
+        var detail = await client.GetFromJsonAsync<RequisitionDetail>($"{RequisitionsPath}/{requisitionId}");
+        Assert.Equal(2, detail!.Status);
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>
         $"{prefix}-{Guid.NewGuid().ToString("N")[..12]}";
 
     /// <summary>建一个免检物料并一次性收货，保证有确定可分配量。</summary>
-    private static async Task<long> CreateStockedMaterialAsync(HttpClient client, decimal quantity)
+    private static async Task<long> CreateStockedMaterialAsync(HttpClient client, decimal quantity) =>
+        (await CreateStockedWithLabelAsync(client, quantity)).MaterialId;
+
+    /// <summary>同上，另外返回这一托货的标签码（扫码校验要用）。</summary>
+    private static async Task<(long MaterialId, string LabelCode)> CreateStockedWithLabelAsync(
+        HttpClient client,
+        decimal quantity)
     {
         var material = await client.PostAsJsonAsync(MaterialsPath, new
         {
@@ -216,10 +323,11 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         var materialId = (await material.Content.ReadFromJsonAsync<CreatedId>())!.Id;
 
         var partners = await client.GetFromJsonAsync<List<PartnerRow>>("/api/master-data/partners?partnerType=1");
+        var receiptNo = UniqueCode("RC");
 
         var receipt = await client.PostAsJsonAsync(ReceiptsPath, new
         {
-            receiptNo = UniqueCode("RC"),
+            receiptNo,
             warehouseId = await WarehouseIdAsync(client),
             sourceType = 1,
             supplierId = partners!.First().Id,
@@ -238,7 +346,9 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         });
 
         Assert.Equal(HttpStatusCode.NoContent, received.StatusCode);
-        return materialId;
+
+        // 标签码约定为「收货单号-行号」
+        return (materialId, $"{receiptNo}-1");
     }
 
     private static async Task<decimal> WarehouseIdAsync(HttpClient client)
@@ -300,6 +410,8 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
     // ── 只读形状 ──────────────────────────────────────
 
     private sealed record CreatedId(long Id);
+
+    private sealed record RequisitionDetail(long Id, byte Status);
 
     private sealed record TaskRow(long Id, string RequisitionNo, long MaterialId);
 
