@@ -17,8 +17,8 @@ public sealed class StocktakeTests(WmsApiFactory factory) : IClassFixture<WmsApi
     private static readonly string[] AllPermissions =
     [
         "masterdata.view", "masterdata.write",
-        "inbound.view", "inbound.receive",
-        "outbound.pick.claim", "inventory.view",
+        "inbound.view", "inbound.receive", "inbound.inspect", "inbound.putaway",
+        "outbound.pick.claim", "outbound.pick.submit", "inventory.view",
         "inventory.adjust"
     ];
 

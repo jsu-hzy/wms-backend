@@ -37,3 +37,30 @@ BEGIN
     WHERE r.RoleCode = N'ADMIN' AND p.PermissionCode = N'inventory.adjust';
 END
 GO
+
+/* ----------------------------------------------------------------------------
+   B4-c 补充：入库/出库按动作分权
+   inbound.inspect  —— 质检结果提交、拒收单处置
+   inbound.putaway —— 上架
+   outbound.ship   —— 发货
+   ---------------------------------------------------------------------------- */
+
+IF NOT EXISTS (SELECT 1 FROM dbo.Permission WHERE PermissionCode = N'inbound.inspect')
+    INSERT dbo.Permission (PermissionCode, PermissionName, PermissionType, ParentId, SortOrder)
+    VALUES (N'inbound.inspect', N'入库质检与拒收处置', 2, NULL, 61);
+IF NOT EXISTS (SELECT 1 FROM dbo.Permission WHERE PermissionCode = N'inbound.putaway')
+    INSERT dbo.Permission (PermissionCode, PermissionName, PermissionType, ParentId, SortOrder)
+    VALUES (N'inbound.putaway', N'入库上架', 2, NULL, 62);
+IF NOT EXISTS (SELECT 1 FROM dbo.Permission WHERE PermissionCode = N'outbound.ship')
+    INSERT dbo.Permission (PermissionCode, PermissionName, PermissionType, ParentId, SortOrder)
+    VALUES (N'outbound.ship', N'出库发货', 2, NULL, 63);
+GO
+
+INSERT dbo.RolePermission (RoleId, PermissionId)
+SELECT r.Id, p.Id
+FROM dbo.AppRole r
+CROSS JOIN dbo.Permission p
+WHERE r.RoleCode = N'ADMIN'
+  AND p.PermissionCode IN (N'inbound.inspect', N'inbound.putaway', N'outbound.ship')
+  AND NOT EXISTS (SELECT 1 FROM dbo.RolePermission x WHERE x.RoleId = r.Id AND x.PermissionId = p.Id);
+GO

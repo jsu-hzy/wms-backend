@@ -182,15 +182,19 @@ app.UseWhen(
         await next();
     }));
 
-// 入库写操作统一要求 inbound.receive 权限点（收货、质检都由收货岗位承担）
+// 入库写操作按动作分权：
+//   收货/取消 → inbound.receive，质检/拒收处置 → inbound.inspect，上架 → inbound.putaway
+// 以前整片都是 inbound.receive —— 收货员等于同时拥有放行不良品的权力
 app.UseWhen(
     context => context.Request.Path.StartsWithSegments("/api/inbound")
                && !HttpMethods.IsGet(context.Request.Method)
                && !HttpMethods.IsHead(context.Request.Method),
     branch => branch.Use(async (context, next) =>
     {
+        var required = ResolveInboundPermission(context.Request.Path);
+
         var granted = context.User.FindAll(PermissionEndpointExtensions.PermissionClaimType)
-            .Any(claim => claim.Value == "inbound.receive");
+            .Any(claim => claim.Value == required);
 
         if (!granted)
         {
@@ -227,15 +231,21 @@ app.UseWhen(
 
 app.MapInventoryEndpoints();
 
-// 出库写操作要求 outbound.pick.claim 权限点
+// 出库写操作按动作分权：
+//   建单/释放/领取/开始 → outbound.pick.claim
+//   扫码/提交          → outbound.pick.submit
+//   发货              → outbound.ship
+// 一个人既能领任务又能提交又能发货，等于没有交接。
 app.UseWhen(
     context => context.Request.Path.StartsWithSegments("/api/outbound")
                && !HttpMethods.IsGet(context.Request.Method)
                && !HttpMethods.IsHead(context.Request.Method),
     branch => branch.Use(async (context, next) =>
     {
+        var required = ResolveOutboundPermission(context.Request.Path);
+
         var granted = context.User.FindAll(PermissionEndpointExtensions.PermissionClaimType)
-            .Any(claim => claim.Value == "outbound.pick.claim");
+            .Any(claim => claim.Value == required);
 
         if (!granted)
         {
@@ -253,3 +263,46 @@ app.MapReportEndpoints();
 app.MapMasterDataEndpoints();
 
 app.Run();
+
+// 入库写操作 → 需要的权限点。
+// 用路径规则而不是逐端点挂过滤器：本项目入库写端点有 7 个，
+// 逐处挂时漏一个就是一个越权后门，而且评审很难发现。
+// 规则集中在这里，"哪条路径要什么权限"一眼能看全。
+static string ResolveInboundPermission(PathString path)
+{
+    var value = path.Value ?? string.Empty;
+
+    // 质检与拒收处置是质量岗的职责，不与收货同权
+    if (value.Contains("/inspect", StringComparison.OrdinalIgnoreCase)
+        || value.Contains("/rejections", StringComparison.OrdinalIgnoreCase))
+    {
+        return "inbound.inspect";
+    }
+
+    // 上架是库内作业，和"收货验收"分开授权
+    if (value.EndsWith("/putaway", StringComparison.OrdinalIgnoreCase))
+    {
+        return "inbound.putaway";
+    }
+
+    return "inbound.receive";
+}
+
+// 出库写操作 → 需要的权限点（领取、提交、发货三权分立）。
+static string ResolveOutboundPermission(PathString path)
+{
+    var value = path.Value ?? string.Empty;
+
+    if (value.EndsWith("/ship", StringComparison.OrdinalIgnoreCase))
+    {
+        return "outbound.ship";
+    }
+
+    if (value.EndsWith("/scan", StringComparison.OrdinalIgnoreCase)
+        || value.EndsWith("/submit", StringComparison.OrdinalIgnoreCase))
+    {
+        return "outbound.pick.submit";
+    }
+
+    return "outbound.pick.claim";
+}

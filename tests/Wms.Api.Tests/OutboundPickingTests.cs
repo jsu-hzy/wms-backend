@@ -27,8 +27,8 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
     private static readonly string[] AllPermissions =
     [
         "masterdata.view", "masterdata.write",
-        "inbound.view", "inbound.receive",
-        "outbound.pick.claim", "inventory.view"
+        "inbound.view", "inbound.receive", "inbound.inspect", "inbound.putaway",
+        "outbound.pick.claim", "outbound.pick.submit", "outbound.ship", "inventory.view"
     ];
 
     [Fact]

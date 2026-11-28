@@ -25,7 +25,7 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
         "masterdata.view",
         "masterdata.write",
         "inbound.view",
-        "inbound.receive",
+        "inbound.receive", "inbound.inspect", "inbound.putaway",
         "inventory.view"
     ];
 

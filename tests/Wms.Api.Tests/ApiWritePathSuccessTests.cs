@@ -28,8 +28,8 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
         "masterdata.view",
         "masterdata.write",
         "inbound.view",
-        "inbound.receive",
-        "outbound.pick.claim",
+        "inbound.receive", "inbound.inspect", "inbound.putaway",
+        "outbound.pick.claim", "outbound.pick.submit", "outbound.ship",
         "inventory.view"
     ];
 

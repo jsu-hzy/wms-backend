@@ -90,4 +90,52 @@ public sealed class ApiAuthAndValidationTests(WmsApiFactory factory) : IClassFix
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
+
+    // B4-c：下面几组用不存在的 Id（1）也安全——授权中间件在端点之前短路，
+    // 根本不会走到查库/业务校验。因此断言 403 只证明"权限没给够"，不依赖任何种子数据。
+
+    [Theory]
+    [InlineData("/api/inbound/receipts/1/lines/inspect")]
+    [InlineData("/api/inbound/receipts/1/lines/1/inspect-start")]
+    [InlineData("/api/inbound/rejections/1/handle")]
+    public async Task 只有收货权限_质检与拒收处置返回403(string path)
+    {
+        var client = factory.CreateClientWithPermissions("inbound.receive");
+
+        var response = await client.PostAsync(path, null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task 只有收货权限_上架返回403()
+    {
+        var client = factory.CreateClientWithPermissions("inbound.receive");
+
+        var response = await client.PostAsync("/api/inbound/receipts/1/lines/1/putaway", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/api/outbound/pick-tasks/1/scan?quantity=1")]
+    [InlineData("/api/outbound/pick-tasks/1/submit")]
+    public async Task 只有领取权限_拣货扫码与提交返回403(string path)
+    {
+        var client = factory.CreateClientWithPermissions("outbound.pick.claim");
+
+        var response = await client.PostAsync(path, null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task 有领取与提交权限_发货仍返回403()
+    {
+        var client = factory.CreateClientWithPermissions("outbound.pick.claim", "outbound.pick.submit");
+
+        var response = await client.PostAsync("/api/outbound/requisitions/1/ship", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
 }

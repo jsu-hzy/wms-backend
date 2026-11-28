@@ -24,7 +24,7 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
     private static readonly string[] AllPermissions =
     [
         "masterdata.view", "masterdata.write",
-        "inbound.view", "inbound.receive",
+        "inbound.view", "inbound.receive", "inbound.inspect", "inbound.putaway",
         "outbound.pick.claim", "inventory.view"
     ];
 
