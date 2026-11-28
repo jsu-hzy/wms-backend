@@ -325,17 +325,28 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
         return partners!.First().Id;
     }
 
-    /// <summary>取一个「存储区」的货位作为上架目标：收货暂存位不能再当目标。</summary>
+    /// <summary>
+    /// 建一个专用上架货位（不限容量、允许混放）。
+    ///
+    /// 不能"随便挑一个存储区货位"：别的用例会建禁止混放/限容的货位，
+    /// 挑中它就会串行失败（实测：并发上架用例挑到了禁止混放的货位）。
+    /// </summary>
     private static async Task<long> ResolveStorageLocationIdAsync(HttpClient client)
     {
         var zones = await client.GetFromJsonAsync<List<ZoneRow>>("/api/master-data/zones");
         var storageZone = zones!.First(z => z.ZoneType == 2 && z.IsActive);
 
-        var locations = await client.GetFromJsonAsync<List<LocationRow>>(
-            $"/api/master-data/locations?zoneId={storageZone.Id}");
+        var response = await client.PostAsJsonAsync("/api/master-data/locations", new
+        {
+            locationCode = UniqueCode("LOC"),
+            zoneId = storageZone.Id,
+            maxCapacity = 0m,
+            isMixAllowed = true,
+            pickSequence = 0
+        });
 
-        Assert.NotEmpty(locations!);
-        return locations!.First().Id;
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CreatedId>())!.Id;
     }
 
     /// <summary>某物料的现存合计（报表视图，只读）。</summary>

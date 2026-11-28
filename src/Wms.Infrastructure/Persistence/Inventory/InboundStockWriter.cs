@@ -223,6 +223,10 @@ internal sealed class InboundStockWriter(
         ReceivingSlot target,
         CancellationToken cancellationToken)
     {
+            // 目标货位校验必须在任何库存变动之前：
+            // 先移库再校验，失败时货已经在正式位、单据却没推进，重试还会撞
+            // "目标货位 == 当前货位"，这一行就永久卡死（R02）
+            await ValidateTargetAsync(target, label.MaterialId, request.Quantity, cancellationToken);
             // 源余额：这一托货当前在哪、有多少，由库存域自己判断 ——
             // 入库域不该关心"货在哪个暂存位"，那是库存的位置信息
             // 不能用 OrderByDescending(x => x.OnHand.Value)：Quantity 是值对象 + 值转换器，
@@ -485,6 +489,64 @@ internal sealed class InboundStockWriter(
         }
 
         return new InspectStockResult(label.Id, availableAfter, inspection.OnHand.Value);
+    }
+
+    /// <summary>
+    /// 上架目标校验：库区类型、容量、混放。
+    ///
+    /// 这三条以前都没做 —— 结果是可以把货上架到收货区甚至在途区，
+    /// 也可以把 100 件塞进限容 5 件的货位，系统全都不吭声。
+    /// </summary>
+    private async Task ValidateTargetAsync(
+        ReceivingSlot target,
+        long materialId,
+        decimal quantity,
+        CancellationToken cancellationToken)
+    {
+        var location = await masterDataDb.Locations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == target.LocationId, cancellationToken)
+            ?? throw new DomainException($"货位 {target.LocationId} 不存在，不能作为上架目标。");
+
+        var zoneType = await masterDataDb.Zones
+            .AsNoTracking()
+            .Where(x => x.Id == location.ZoneId)
+            .Select(x => (int)x.ZoneType)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        // 只允许存储区(2)与拣货区(3)：收货区、发货区、在途区、不良品区都不能当存储位
+        if (zoneType is not (2 or 3))
+        {
+            throw new DomainException(
+                $"货位 {location.LocationCode} 所在库区类型为 {zoneType}，只有存储区或拣货区才能作为上架目标。");
+        }
+
+        var rows = await inventoryDb.Balances
+            .AsNoTracking()
+            .Where(x => x.LocationId == target.LocationId)
+            .Select(x => new { x.MaterialId, x.OnHand })
+            .ToListAsync(cancellationToken);
+
+        if (!location.IsMixAllowed
+            && rows.Any(row => row.MaterialId != materialId && row.OnHand.Value > 0m))
+        {
+            throw new DomainException(
+                $"货位 {location.LocationCode} 不允许混放，且已有其他物料，不能上架。");
+        }
+
+        var max = location.MaxCapacity.Value;
+
+        // 0 表示不限制 —— 这是建表时的约定，不是"容量为零"
+        if (max > 0m)
+        {
+            var occupied = rows.Sum(row => row.OnHand.Value);
+
+            if (occupied + quantity > max)
+            {
+                throw new DomainException(
+                    $"货位 {location.LocationCode} 容量不足：已占 {occupied}，上限 {max}，本次上架 {quantity}。");
+            }
+        }
     }
 
     /// <summary>按货位 Id 反查它所属的仓库与库区（目标货位需要现查）。</summary>

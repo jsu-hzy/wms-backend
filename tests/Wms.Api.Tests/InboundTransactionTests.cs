@@ -83,7 +83,14 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
             client.PostAsync(putawayUrl, null),
             client.PostAsync(putawayUrl, null));
 
-        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.NoContent));
+        // 期望恰好一个成功：另一个被行版本/幂等/状态校验挡下（422）。
+        // 两个都失败说明校验太严，两个都成功说明并发保护失效 —— 都要报出来。
+        var succeeded = responses.Count(r => r.StatusCode == HttpStatusCode.NoContent);
+
+        Assert.True(
+            succeeded == 1,
+            $"预期恰好一个成功，实际 {succeeded} 个；"
+            + string.Join(" | ", responses.Select(r => $"{(int)r.StatusCode}")));
 
         // 关键断言：库存在总账上只有 10，在目标货位上也只有 10。
         // 如果失败那个请求的库存移动没有回滚，这里会是 20（或暂存位出现负数）。
@@ -134,16 +141,27 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
         return partners!.First().Id;
     }
 
+    /// <summary>
+    /// 建一个专用上架货位（不限容量、允许混放）。
+    /// 不能复用库里现成的货位：别的用例会建禁止混放/限容的货位，
+    /// 一旦挑中它们，本用例会因为"不允许混放"而失败（实测踩到）。
+    /// </summary>
     private static async Task<long> ResolveStorageLocationIdAsync(HttpClient client)
     {
         var zones = await client.GetFromJsonAsync<List<ZoneRow>>("/api/master-data/zones");
         var storageZone = zones!.First(z => z.ZoneType == 2 && z.IsActive);
 
-        var locations = await client.GetFromJsonAsync<List<LocationRow>>(
-            $"/api/master-data/locations?zoneId={storageZone.Id}");
+        var response = await client.PostAsJsonAsync("/api/master-data/locations", new
+        {
+            locationCode = UniqueCode("LOC"),
+            zoneId = storageZone.Id,
+            maxCapacity = 0m,
+            isMixAllowed = true,
+            pickSequence = 0
+        });
 
-        Assert.NotEmpty(locations!);
-        return locations!.First().Id;
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CreatedId>())!.Id;
     }
 
     private sealed record CreatedId(long Id);

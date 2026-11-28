@@ -97,16 +97,36 @@ test('入库全流程：点收 → 质检 → 上架，单据完成且库存落�
   await page.locator('.el-dialog').getByRole('button', { name: '确定' }).click();
   await expect(lineStatus).toHaveText('合格');
 
-  // 6) 上架：必须选一个正式货位（收货暂存位不能再作为目标）
-  const locations = await page.request.get('/api/master-data/locations', { headers });
-  const locationRows = (await locations.json()) as { id: number; locationCode: string }[];
-  const target = locationRows.find((loc) => loc.locationCode.startsWith('A-')) ?? locationRows[locationRows.length - 2];
-  expect(target, '至少需要一个正式货位才能上架').toBeTruthy();
+  // 6) 上架：新建一个「不限容量」的临时货位。
+  //    不能再用固定的 A-01-01-01：它上限 1000 件，E2E 每轮都往里堆，
+  //    容量校验生效后会有一天突然 422（本次实测已占用 797）。
+  const zonesResponse = await page.request.get('/api/master-data/zones', { headers });
+  const zones = (await zonesResponse.json()) as { id: number; zoneType: number; isActive: boolean }[];
+  const storageZone = zones.find((zone) => zone.zoneType === 2 && zone.isActive);
+  expect(storageZone, '需要一个启用的存储区才能建货位').toBeTruthy();
+
+  const locationCode = `ZZ-E2E-LOC-${Date.now()}`;
+  const createdLocation = await page.request.post('/api/master-data/locations', {
+    headers,
+    data: {
+      locationCode,
+      zoneId: storageZone!.id,
+      maxCapacity: 0,       // 0 = 不限
+      isMixAllowed: true,
+      pickSequence: 0
+    }
+  });
+  expect(createdLocation.status(), await createdLocation.text()).toBe(201);
+
+  // 上架弹窗里的货位列表是进页面时加载一次的，新货位不会自动出现 ——
+  // 刷新一次让它重新拉取（顺带验证弹窗数据来自接口而不是前端硬编码）
+  await page.reload();
+  await expect(page.locator('tbody tr').first()).toBeVisible();
 
   await lineRow.getByRole('button', { name: '上架' }).click();
   const putawayDialog = page.locator('.el-dialog');
   await putawayDialog.locator('.el-select').click();
-  await page.locator('.el-select-dropdown__item:visible', { hasText: target.locationCode }).first().click();
+  await page.locator('.el-select-dropdown__item:visible', { hasText: locationCode }).first().click();
   await putawayDialog.getByRole('button', { name: '确定' }).click();
 
   await expect(lineStatus).toHaveText('已上架');

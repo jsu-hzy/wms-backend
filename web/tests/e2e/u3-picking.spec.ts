@@ -85,7 +85,14 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
 
   // 3) 领取：待领取(1) → 待拣货(2)
   await row.getByRole('button', { name: '领取' }).click();
-  await page.getByRole('button', { name: '确定' }).click();
+
+  // 确认框必须按标题限定：页面上可能残留上一轮已关闭的对话框，
+  // 裸 getByRole('确定') 点到隐藏的那个，就会"点了但什么也没发生"（全量跑时偶发）
+  const claimDialog = page.locator('.el-dialog').filter({ hasText: '领取任务' });
+  await expect(claimDialog).toBeVisible();
+  await claimDialog.getByRole('button', { name: '确定' }).click();
+  await expect(claimDialog).toBeHidden();
+
   await expect.poll(() => taskStatusOf(page, headers, requisitionNo)).toBe(2);
 
   // 4) 开始拣货：待拣货(2) → 拣货中(3)
@@ -94,7 +101,11 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
 
   // 5) 扫码：数量默认填入剩余待拣量，直接确定
   await row.getByRole('button', { name: '扫码' }).click();
-  await page.getByRole('button', { name: '确定' }).click();
+
+  const scanDialog = page.locator('.el-dialog').filter({ hasText: '扫码拣货' });
+  await expect(scanDialog).toBeVisible();
+  await scanDialog.getByRole('button', { name: '确定' }).click();
+  await expect(scanDialog).toBeHidden();
 
   // 已拣数量应等于需求数量（读表格里的数字列）
   await expect(row.locator('td').nth(5)).toContainText('5.0000');

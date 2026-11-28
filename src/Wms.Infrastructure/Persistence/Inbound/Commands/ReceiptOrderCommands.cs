@@ -309,16 +309,6 @@ internal sealed class ReceiptOrderCommands(
 
         var taskNo = $"PA-{order.ReceiptNo}-{lineNumber}";
 
-        // 上架数量 = 待检数量（实收 - 拒收）。
-        // B3 会改成 line.PutawayQuantity（只上架合格量），但那必须与"质检回写库存"同批做；
-        // 现在提前改，会让不合格的那部分永远留在暂存位，反而制造新的脏数据。
-        var putawayQuantity = line.ReceivedQuantity.Value - line.RejectedQuantity.Value;
-
-        if (putawayQuantity <= 0m)
-        {
-            throw new DomainException($"第 {lineNumber} 行没有可上架的货。");
-        }
-
         // 免检物料没有质检环节：收货即为可用，允许从「已收」直接上架。
         // 需检物料仍必须质检出结果 —— 否则不合格品会被一起搬进正式货位。
         var inspectionExempt = await _masterData.Materials
@@ -327,10 +317,22 @@ internal sealed class ReceiptOrderCommands(
             .Select(x => x.IsInspectionExempt)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (!inspectionExempt && line.Status != ReceiptLineStatus.Qualified)
+        // 上架数量：需检行只上架**合格量**，免检行上架「实收 − 现场拒收」。
+        // 取「实收 − 拒收」是 R04：部分合格 8/2 时会把 2 件不合格品一起搬进正式位。
+        var putawayQuantity = inspectionExempt
+            ? line.ReceivedQuantity.Value - line.RejectedQuantity.Value
+            : line.PutawayQuantity.Value;
+
+        if (putawayQuantity <= 0m)
+        {
+            throw new DomainException($"第 {lineNumber} 行没有可上架的合格品。");
+        }
+
+        if (!inspectionExempt
+            && line.Status is not (ReceiptLineStatus.Qualified or ReceiptLineStatus.PartiallyQualified))
         {
             throw new DomainException(
-                $"第 {lineNumber} 行当前为 {line.Status}，只有整行合格才能上架。");
+                $"第 {lineNumber} 行当前为 {line.Status}，只有合格或部分合格才能上架。");
         }
 
         // 校验与状态推进必须排在库存写入之前。
