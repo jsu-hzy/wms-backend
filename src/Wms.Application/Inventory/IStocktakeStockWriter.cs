@@ -27,15 +27,24 @@ public sealed record StocktakePostRequest(
 
 /// <summary>
 /// 盘点明细：某条余额的实盘数量。
-/// 只传真盘出来的数量，账面数由库存域自己读 ——
-/// 让调用方传账面数，等于允许前端自己决定"差多少"。
+///
+/// 为什么要传快照（<see cref="BookQuantity"/> + <see cref="SnapshotAt"/>）？
+/// 过账基准是「实盘 − 快照 − 到录入时点为止的变动」，只给实盘数就只能拿当前现存去减，
+/// 盘点之后真实发生的出入库会被当成差异抹平。
+/// 这些值来自盘点行本身，不是前端传的 —— 调用方改不了"差多少"。
 /// </summary>
 /// <param name="BalanceId">余额行。</param>
 /// <param name="CountedQuantity">实盘数量。</param>
+/// <param name="BookQuantity">建计划时的账面快照。</param>
+/// <param name="SnapshotAt">快照时点。</param>
+/// <param name="CountedAt">录入实盘数的时点；为空时按当前时间。</param>
 /// <param name="Remark">备注。</param>
 public sealed record StocktakePostLine(
     long BalanceId,
     decimal CountedQuantity,
+    decimal BookQuantity = 0m,
+    DateTime? SnapshotAt = null,
+    DateTime? CountedAt = null,
     string? Remark = null);
 
 /// <summary>盘点过账结果。</summary>

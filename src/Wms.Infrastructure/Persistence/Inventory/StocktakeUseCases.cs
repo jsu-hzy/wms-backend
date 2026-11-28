@@ -157,7 +157,12 @@ internal sealed class StocktakeUseCases(
                         .Select(line => new StocktakePostLine(
                             line.BalanceId!.Value,
                             line.CountedQuantity!.Value.Value,
-                            $"账面 {line.BookQuantity.Value} → 实盘 {line.CountedQuantity.Value.Value}"))
+                            // 快照与录入时点一起传：过账要按「实盘 − 快照 − 期间变动」算，
+                            // 只传实盘数就只能拿当前现存去减，会把盘点后的真实出入库抹平
+                            BookQuantity: line.BookQuantity.Value,
+                            SnapshotAt: line.SnapshotAt,
+                            CountedAt: line.CountedAt,
+                            Remark: $"账面 {line.BookQuantity.Value} → 实盘 {line.CountedQuantity.Value.Value}"))
                         .ToList()),
                 cancellationToken);
 

@@ -68,8 +68,23 @@ internal sealed class StocktakeStockWriter(InventoryDbContext inventoryDb) : ISt
                         throw new DomainException($"实盘数量不能为负（余额 {line.BalanceId}）。");
                     }
 
-                    var bookQuantity = balance.OnHand.Value;
-                    var delta = line.CountedQuantity - bookQuantity;
+                    var currentOnHand = balance.OnHand.Value;
+
+                    // 调整量 = 实盘 − 快照 − 期间的净变动（只算到"录入实盘的那一刻"）。
+                    //
+                    // 为什么不能直接用「实盘 − 当前现存」？
+                    // 盘完之后、过账之前还会有出库/入库，那些是**真实发生**的业务；
+                    // 用当前数去减会把它们当成盘点差异抹平 —— 货少了 3 件，账上却看不出来。
+                    // 按「快照 + 到录入时点为止的变动」做基准，盘点之后的变动才会被完整保留。
+                    //
+                    // 兼容：没有快照信息（历史数据）时退回旧口径「实盘 − 当前现存」。
+                    var useSnapshot = line.SnapshotAt is not null;
+                    var bookQuantity = useSnapshot ? line.BookQuantity : currentOnHand;
+                    var movedDuringCounting = useSnapshot
+                        ? await SumMovementAsync(balance, line.SnapshotAt!.Value, line.CountedAt, cancellationToken)
+                        : 0m;
+
+                    var delta = line.CountedQuantity - bookQuantity - movedDuringCounting;
 
                     if (delta == 0m)
                     {
@@ -98,7 +113,7 @@ internal sealed class StocktakeStockWriter(InventoryDbContext inventoryDb) : ISt
                         // 拆成两个枚举值没必要，查流水时看符号即可
                         moveType: StockMoveType.StocktakeAdjust,
                         quantityDelta: delta,
-                        beforeOnHand: bookQuantity,
+                        beforeOnHand: currentOnHand,
                         sourceType: 3, // 3 = 盘点单
                         sourceNo: request.SourceNo,
                         balanceId: balance.Id,
@@ -127,5 +142,31 @@ internal sealed class StocktakeStockWriter(InventoryDbContext inventoryDb) : ISt
         {
             throw new DomainException("盘点过账期间库存被其他操作改动，本次过账未生效，请重新盘点。");
         }
+    }
+
+    /// <summary>
+    /// 某条余额在 [from, to] 期间的净变动（盘点期间真实发生的出入库）。
+    ///
+    /// 按 (标签, 货位) 统计：同一个物料的另一托货不在这一行的盘点范围里，
+    /// 混在一起算会把别人的变动当成这一行的差异。
+    /// </summary>
+    private async Task<decimal> SumMovementAsync(
+        InventoryBalance balance,
+        DateTime from,
+        DateTime? to,
+        CancellationToken cancellationToken)
+    {
+        var end = to ?? DateTime.Now;
+
+        var deltas = await inventoryDb.Transactions
+            .AsNoTracking()
+            .Where(x => x.LabelId == balance.LabelId
+                        && x.LocationId == balance.LocationId
+                        && x.OccurredAt > from
+                        && x.OccurredAt <= end)
+            .Select(x => x.QuantityDelta)
+            .ToListAsync(cancellationToken);
+
+        return deltas.Sum();
     }
 }
