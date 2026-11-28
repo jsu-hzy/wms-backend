@@ -27,6 +27,9 @@ internal sealed class PickTaskConfiguration : IEntityTypeConfiguration<PickTask>
         builder.Property(x => x.TaskNo).HasMaxLength(32).IsRequired();
         builder.Property(x => x.RequisitionNo).HasMaxLength(32).IsRequired();
         builder.Property(x => x.RequisitionOrderLineId);
+
+        // 列在 docs/sql/08-remediation.sql 的 D4 里已建好（B3 才接线）
+        builder.Property(x => x.RequisitionOrderLineNo);
         builder.Property(x => x.WarehouseId).IsRequired();
         builder.Property(x => x.ZoneId).IsRequired();
         builder.Property(x => x.MaterialId).IsRequired();

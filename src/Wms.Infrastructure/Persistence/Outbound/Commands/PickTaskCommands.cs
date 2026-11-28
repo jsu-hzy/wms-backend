@@ -55,7 +55,9 @@ internal sealed class PickTaskCommands(
                 task.MaterialId,
                 task.PickedQuantity.Value,
                 task.RequisitionNo,
-                task.RequisitionOrderLineId is null ? null : (int?)null),
+                // 必须带行号：不带就会按整张单匹配占用，
+                // 多行单会拣 A 料扣 B 料的库存（R01）
+                task.RequisitionOrderLineNo),
             cancellationToken);
 
         task.Submit();

@@ -133,7 +133,9 @@ internal sealed class RequisitionCommands(
                     unitCode: line.UnitCode,
                     requiredQuantity: Quantity.Of(zoneQuantity),
                     allocatedQuantity: Quantity.Of(zoneQuantity),
-                    requisitionOrderLineId: line.Id));
+                    requisitionOrderLineId: line.Id,
+                    // 行号是库存占用的来源标识，拣货扣减要靠它精确定位（R01）
+                    requisitionOrderLineNo: line.LineNumber));
 
                 taskCount++;
             }

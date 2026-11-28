@@ -13,11 +13,15 @@ export async function authHeaders(page: Page): Promise<Record<string, string>> {
   return page.evaluate(() => ({ Authorization: `Bearer ${localStorage.getItem('wms.token') ?? ''}` }));
 }
 
-/** 仓库 1 的可用量（可用 = 现存 - 已分配 - 冻结） */
+/** 仓库 1 的**可分配**库存：只算「可用(1)」状态的余额行 */
 export async function availableQuantity(page: Page, headers: Record<string, string>): Promise<number> {
-  const response = await page.request.get('/api/inventory/balances?warehouseId=1', { headers });
-  const rows = (await response.json()) as { available: number }[];
-  return rows.reduce((sum, row) => sum + row.available, 0);
+  const response = await page.request.get('/api/inventory/balances?warehouseId=1&take=1000', { headers });
+  const rows = (await response.json()) as { status: number; available: number }[];
+
+  // 必须过滤状态：balances 接口会返回待检(2)、在途(4) 等行，
+  // 它们的 available 同样按「现存 − 分配 − 冻结」算出来，看着有货却分配不到 ——
+  // 不过滤就会一直以为"还够"，实际一建单就 422（本项实测踩到）。
+  return rows.filter((row) => row.status === 1).reduce((sum, row) => sum + row.available, 0);
 }
 
 /**

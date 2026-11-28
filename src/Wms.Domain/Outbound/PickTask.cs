@@ -38,6 +38,7 @@ public sealed class PickTask : AggregateRoot
         string taskNo,
         string requisitionNo,
         long? requisitionOrderLineId,
+        int? requisitionOrderLineNo,
         long warehouseId,
         long zoneId,
         long materialId,
@@ -48,6 +49,7 @@ public sealed class PickTask : AggregateRoot
         TaskNo = taskNo;
         RequisitionNo = requisitionNo;
         RequisitionOrderLineId = requisitionOrderLineId;
+        RequisitionOrderLineNo = requisitionOrderLineNo;
         WarehouseId = warehouseId;
         ZoneId = zoneId;
         MaterialId = materialId;
@@ -66,6 +68,16 @@ public sealed class PickTask : AggregateRoot
 
     /// <summary>来源要料行（用于回写要料单的汇总进度）。</summary>
     public long? RequisitionOrderLineId { get; private set; }
+
+    /// <summary>
+    /// 来源要料行号（1 起）。
+    ///
+    /// 为什么任务单需要行号，而不只是行 Id？
+    /// 库存占用的来源标识是「单号 + 行号」（`InventoryAllocation.SourceLineNo`），
+    /// 扣减时必须用行号去匹配 —— 只按单号匹配会让同一张单的多行互相吃占用，
+    /// 表现为"拣 A 料却扣了 B 料的库存"（R01）。
+    /// </summary>
+    public int? RequisitionOrderLineNo { get; private set; }
 
     /// <summary>拣货起始仓库。</summary>
     public long WarehouseId { get; private set; }
@@ -129,7 +141,8 @@ public sealed class PickTask : AggregateRoot
         string unitCode,
         Quantity requiredQuantity,
         Quantity allocatedQuantity,
-        long? requisitionOrderLineId = null)
+        long? requisitionOrderLineId = null,
+        int? requisitionOrderLineNo = null)
     {
         if (string.IsNullOrWhiteSpace(taskNo))
         {
@@ -172,6 +185,7 @@ public sealed class PickTask : AggregateRoot
             taskNo.Trim(),
             requisitionNo.Trim(),
             requisitionOrderLineId,
+            requisitionOrderLineNo,
             warehouseId,
             zoneId,
             materialId,

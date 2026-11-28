@@ -159,10 +159,13 @@ internal sealed class OutboundStockWriter(
         {
             await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
 
-            // 只认这张单自己的占用记录：别人的份额不能被顺手扣掉
+            // 只认这张单**这一行**的占用记录。
+            // 旧实现只按单号匹配：一张单多行时，拣第 1 行的货会吃掉第 2 行的占用，
+            // 表现为"拣 A 料却扣了 B 料的库存"（R01）——账实不符且界面看不出异常。
             var allocations = await inventoryDb.Allocations
                 .Where(x => x.SourceNo == request.SourceNo
-                            && x.Status == AllocationStatus.Active)
+                            && x.Status == AllocationStatus.Active
+                            && (request.SourceLineNo == null || x.SourceLineNo == request.SourceLineNo))
                 .OrderBy(x => x.Id)
                 .ToListAsync(cancellationToken);
 
@@ -170,6 +173,19 @@ internal sealed class OutboundStockWriter(
             var balances = await inventoryDb.Balances
                 .Where(x => balanceIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, cancellationToken);
+
+            // 第二道保险：占用指向的余额必须属于本次拣的物料。
+            // 行号缺失（历史数据）时，这里能把"拣错料"当场拦住，而不是静默扣掉别人的库存。
+            foreach (var allocation in allocations)
+            {
+                if (balances.TryGetValue(allocation.BalanceId, out var guard)
+                    && guard.MaterialId != request.MaterialId)
+                {
+                    throw new DomainException(
+                        $"占用记录 {allocation.Id} 指向物料 {guard.MaterialId}，" +
+                        $"与本次拣货物料 {request.MaterialId} 不一致。");
+                }
+            }
 
             var remaining = request.Quantity;
             var affected = 0;
