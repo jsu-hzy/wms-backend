@@ -34,6 +34,13 @@ public sealed class JwtTokenIssuer(IOptions<JwtOptions> options) : ITokenIssuer
             new("uid", user.Id.ToString())
         };
 
+        // 员工 Id 写进令牌：领取任务等作业动作的"操作人"必须来自登录身份，
+        // 不能由客户端传 —— 否则任何人都能冒用别人的工号领任务（追责会追错人）。
+        if (user.EmployeeId is long employeeId)
+        {
+            claims.Add(new Claim("employee_id", employeeId.ToString()));
+        }
+
         // 每个权限点一条 perm 声明。声明数量少（一期内 6~30 个），
         // 令牌体积可控；若将来到几百个，就该改成只放角色编码
         claims.AddRange(permissions.Select(code => new Claim("perm", code)));

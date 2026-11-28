@@ -126,13 +126,20 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
     }
 
     /// <summary>带指定权限点构造客户端；不传权限点表示"已登录但无任何权限"。</summary>
-    public HttpClient CreateClientWithPermissions(params string[] permissions)
+    public HttpClient CreateClientWithPermissions(params string[] permissions) =>
+        CreateClientCore(employeeId: 1L, permissions);
+
+    /// <summary>已登录、有权限，但**没有绑定员工**的客户端（用来验证操作人取自令牌）。</summary>
+    public HttpClient CreateClientWithoutEmployee(params string[] permissions) =>
+        CreateClientCore(employeeId: null, permissions);
+
+    private HttpClient CreateClientCore(long? employeeId, string[] permissions)
     {
         EnsureConnectedToTestDatabase();
 
         var client = CreateClient();
         client.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", IssueToken(permissions));
+            new AuthenticationHeaderValue("Bearer", IssueToken(permissions, employeeId));
         return client;
     }
 
@@ -140,7 +147,7 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
     /// 按生产实现的同一套参数签发 JWT（HS256 + sub/uid/perm）。
     /// 声明口径必须与 <c>JwtTokenIssuer</c> 保持一致，否则测出来的 401/403 是无意义的。
     /// </summary>
-    private string IssueToken(IReadOnlyCollection<string> permissions)
+    private string IssueToken(IReadOnlyCollection<string> permissions, long? employeeId)
     {
         var jwt = Services.GetRequiredService<IConfiguration>().GetSection("Jwt");
 
@@ -158,6 +165,13 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
             new("display_name", "API 集成测试"),
             new("uid", "1")
         };
+
+        // 生产令牌会带 employee_id（领取任务的操作人来源），测试令牌必须一致，
+        // 否则测出来的行为与线上不同
+        if (employeeId is long id)
+        {
+            claims.Add(new Claim("employee_id", id.ToString()));
+        }
 
         claims.AddRange(permissions.Select(code => new Claim("perm", code)));
 

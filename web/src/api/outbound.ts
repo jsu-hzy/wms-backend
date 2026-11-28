@@ -119,8 +119,12 @@ export async function listPickTasks(status?: number, zoneId?: number): Promise<P
   return data;
 }
 
-export async function claimTask(id: number, operatorId: number): Promise<void> {
-  await http.post(`/outbound/pick-tasks/${id}/claim`, null, { params: { operatorId } });
+/**
+ * 领取任务。操作人由服务端从令牌里取（employee_id），前端不再传 ——
+ * 传了也能被冒用，这正是要堵的漏洞。
+ */
+export async function claimTask(id: number): Promise<void> {
+  await http.post(`/outbound/pick-tasks/${id}/claim`);
 }
 
 export async function startPicking(id: number): Promise<void> {

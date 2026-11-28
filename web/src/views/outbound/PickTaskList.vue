@@ -23,7 +23,7 @@ const busyId = ref<number | null>(null);
 const claimDialog = ref(false);
 const scanDialog = ref(false);
 const current = ref<PickTaskDto | null>(null);
-const form = reactive({ operatorId: 1, quantity: 0 });
+const form = reactive({ quantity: 0 });
 
 const statusOptions = computed(() =>
   Object.entries(PICK_STATUS_LABEL).map(([code, label]) => ({ code: Number(code), label }))
@@ -43,7 +43,6 @@ async function load(): Promise<void> {
 
 function openClaim(task: PickTaskDto): void {
   current.value = task;
-  form.operatorId = 1;
   claimDialog.value = true;
 }
 
@@ -58,7 +57,7 @@ async function doClaim(): Promise<void> {
   if (!current.value) return;
   busyId.value = current.value.id;
   try {
-    await claimTask(current.value.id, form.operatorId);
+    await claimTask(current.value.id);
     claimDialog.value = false;
     ElMessage.success('已领取');
     await load();
@@ -197,10 +196,7 @@ onMounted(async () => {
 
     <el-dialog v-model="claimDialog" title="领取任务" width="380px">
       <el-form label-width="88px">
-        <el-form-item label="操作员">
-          <el-input-number v-model="form.operatorId" :min="1" :step="1" />
-        </el-form-item>
-        <div class="wms-tip">当前为联调阶段，操作员手工填写；接入登录后应取自令牌</div>
+        <div class="wms-tip">操作人取自当前登录账号，不需要手填。</div>
       </el-form>
       <template #footer>
         <el-button @click="claimDialog = false">取消</el-button>

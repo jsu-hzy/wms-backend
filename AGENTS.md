@@ -188,7 +188,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 168 / 失败 0 / 跳过 0（领域 128 + API 40）
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 169 / 失败 0 / 跳过 0（领域 128 + API 41）
 
 # API 集成测试跑在独立测试库 WmsDb_Test 上，不碰开发库 WmsDb
 # 首次或想重置：tools\create-test-db.ps1（DROP+CREATE+41 表+3 视图，约 7 秒）
@@ -219,7 +219,7 @@ tools\restart-and-e2e.cmd
 
 ### 当前空着的（有意为之）
 
-- `Wms.Api.Tests`：**共 40 条，全部跑在 `WmsDb_Test` 上**（用 `tools/create-test-db.ps1` 重建，约 7 秒）。分十二组：
+- `Wms.Api.Tests`：**共 41 条，全部跑在 `WmsDb_Test` 上**（用 `tools/create-test-db.ps1` 重建，约 7 秒）。分十三组：
   - 4 条鉴权与校验（401 / 403 / 404 / 422）；
   - 6 条写入路径负向（重复物料编码、更新/停用目标不存在、库区仓库外键缺失、货位库区外键缺失、员工绑定不存在库区），断言 422 且相关表行数不变；
   - **5 条写入成功路径**：建物料 201 + 列表可查字段一致、更新 204 + 再查已生效、建收货单 201 + 详情待收、**入库全流程（建单→点收→质检→上架）断言库存净增 = 收货量**、**并发两请求各 100（可用 178）断言一 201 一 422 且占用 ≤ 现存**；
@@ -231,7 +231,8 @@ tools\restart-and-e2e.cmd
   - **2 条盘点**（B3-f）：裸过账接口 404（只能走盘点单）、盲盘详情 `bookQuantity`/`varianceQuantity` 均为 null 而非盲盘照常返回；
   - **1 条盘点基准**（B3-g）：快照 10 → 实盘 8 → 盘后出库 3 → 过账得 5（旧口径会抹平出库得到 8）；
   - **1 条并发提交**（B3-h）：两个请求同时提交同一拣货任务 → 恰好一个成功、库存只扣一次、任务与单据状态一致；
-  - **2 条平台约束**（B4-a）：无 `inventory.adjust` 调盘点写接口 403；并发建同号计划不出现 500 且恰好一个 201。
+  - **2 条平台约束**（B4-a）：无 `inventory.adjust` 调盘点写接口 403；并发建同号计划不出现 500 且恰好一个 201；
+  - **1 条身份约束**（B4-b）：令牌无 `employee_id` 领取任务 → 422 且任务仍待领取（操作人不再由客户端传）。
   仍未覆盖：删除/取消类动作、跨库区拣货拆单、报表与对账在测试库上的口径、以及"进程崩溃留下孤儿占用"这类故障注入。这部分仍由 `tools/verify.ps1` + `web/tests/e2e` 间接兜底。
 - 发货单 / 接收确认（`ShipmentOrder` / `ShipmentReceipt` 表已建未接）：出库目前止于"转在途仓"，对方接收后如何落账属于跨组织场景，未在 M0 范围
 

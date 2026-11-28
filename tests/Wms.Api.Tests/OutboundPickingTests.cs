@@ -343,6 +343,32 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         Assert.Equal(4, tasks.Single().Status);
     }
 
+    [Fact]
+    public async Task 账号未绑定员工时不能领取任务()
+    {
+        var admin = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialId = await CreateStockedMaterialAsync(admin, 5m);
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await admin.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(admin),
+            lines = new[] { new { materialId, unitCode = "KG", requestedQuantity = 2m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var task = (await TasksOfAsync(admin, requisitionNo)).Single();
+
+        // 令牌里没有 employee_id：不能领，且任务必须仍是待领取
+        var unbound = factory.CreateClientWithoutEmployee("outbound.pick.claim");
+        var claim = await unbound.PostAsync($"{TasksPath}/{task.Id}/claim", null);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, claim.StatusCode);
+        Assert.Equal(1, (await TasksOfAsync(admin, requisitionNo)).Single().Status);
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>

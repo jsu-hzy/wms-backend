@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Wms.Application.Outbound;
 using Wms.Contracts.Outbound;
 
@@ -77,14 +78,27 @@ public static class OutboundEndpoints
 
         group.MapPost("/pick-tasks/{id:long}/claim", async (
                 long id,
-                long operatorId,
+                HttpContext httpContext,
                 IPickTaskCommands commands,
                 CancellationToken cancellationToken) =>
             {
+                // 操作人取自令牌里的 employee_id，不再接受客户端传参：
+                // 由调用方指定 operatorId 等于允许冒用他人工号领取任务，
+                // 出了错也追不到真人。
+                var raw = httpContext.User.FindFirstValue("employee_id");
+
+                if (!long.TryParse(raw, out var operatorId))
+                {
+                    return Results.Problem(
+                        detail: "当前账号未绑定员工，无法领取任务。请先在「员工」里绑定账号后再作业。",
+                        statusCode: StatusCodes.Status422UnprocessableEntity,
+                        title: "业务规则不允许该操作");
+                }
+
                 await commands.ClaimAsync(id, operatorId, cancellationToken);
                 return Results.NoContent();
             })
-            .WithSummary("领取拣货任务");
+            .WithSummary("领取拣货任务（操作人取自登录身份）");
 
         group.MapPost("/pick-tasks/{id:long}/start", async (
                 long id,
