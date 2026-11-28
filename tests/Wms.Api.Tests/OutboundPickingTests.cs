@@ -294,6 +294,55 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         Assert.Equal(2, detail!.Status);
     }
 
+    [Fact]
+    public async Task 并发提交同一任务_库存只扣一次且状态一致()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialId = await CreateStockedMaterialAsync(client, 10m);
+        const decimal quantity = 4m;
+
+        var requisitionNo = UniqueCode("REQ");
+        var created = await client.PostAsJsonAsync(RequisitionsPath, new
+        {
+            requisitionNo,
+            warehouseId = await WarehouseIdAsync(client),
+            lines = new[] { new { materialId, unitCode = "KG", requestedQuantity = quantity } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var requisitionId = (await created.Content.ReadFromJsonAsync<CreatedId>())!.Id;
+
+        var task = (await TasksOfAsync(client, requisitionNo)).Single();
+        await client.PostAsync($"{TasksPath}/{task.Id}/claim?operatorId=1", null);
+        await client.PostAsync($"{TasksPath}/{task.Id}/start", null);
+        await client.PostAsync($"{TasksPath}/{task.Id}/scan?quantity={quantity}", null);
+
+        var before = await OnHandAsync(client, materialId);
+
+        // 两个请求同时提交：库存扣减与任务状态在同一事务里，
+        // 失败的那个必须整体回滚，不能"扣了库存却没提交任务"
+        var responses = await Task.WhenAll(
+            client.PostAsync($"{TasksPath}/{task.Id}/submit", null),
+            client.PostAsync($"{TasksPath}/{task.Id}/submit", null));
+
+        var succeeded = responses.Count(r => r.StatusCode == HttpStatusCode.NoContent);
+
+        Assert.True(
+            succeeded == 1,
+            $"预期恰好一个成功，实际 {succeeded}；状态：{string.Join(",", responses.Select(r => (int)r.StatusCode))}");
+
+        // 只扣一次
+        Assert.Equal(before - quantity, await OnHandAsync(client, materialId));
+
+        // 任务与单据状态一致（都到待发货）
+        var detail = await client.GetFromJsonAsync<RequisitionDetail>($"{RequisitionsPath}/{requisitionId}");
+        Assert.Equal(4, detail!.Status);
+
+        var tasks = await TasksOfAsync(client, requisitionNo);
+        Assert.Equal(4, tasks.Single().Status);
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>
@@ -413,7 +462,7 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
 
     private sealed record RequisitionDetail(long Id, byte Status);
 
-    private sealed record TaskRow(long Id, string RequisitionNo, long MaterialId);
+    private sealed record TaskRow(long Id, string RequisitionNo, long MaterialId, byte Status);
 
     private sealed record BalanceRow(decimal OnHand, decimal Allocated, decimal Available);
 

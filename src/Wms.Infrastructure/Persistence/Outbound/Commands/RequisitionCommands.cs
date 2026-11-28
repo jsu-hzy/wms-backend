@@ -3,19 +3,21 @@ using Wms.Application.Outbound;
 using Wms.Contracts.Outbound;
 using Wms.Domain.Common;
 using Wms.Domain.Outbound;
+using Wms.Infrastructure.Persistence.Transactions;
 
 namespace Wms.Infrastructure.Persistence.Outbound.Commands;
 
 /// <summary>
 /// 要料单写用例实现。
 ///
-/// 顺序很关键：先分配库存（库存域自己的事务），再回写要料单。
-/// 反过来的话，如果分配失败，单据上已经写着"已分配"，而库存根本没锁上 ——
-/// 这种不一致比直接失败更危险，因为它看起来很成功。
+/// 释放与发货这两个动作，都是"库存变动 + 单据状态"两件事，
+/// 现在各自包在一个事务里：失败时两者一起回滚，
+/// 不会再出现"库存放了、单据还说占着"或"货进在途、单据还等待发"。
 /// </summary>
 internal sealed class RequisitionCommands(
     OutboundDbContext db,
-    IOutboundStockWriter stockWriter) : IRequisitionCommands
+    IOutboundStockWriter stockWriter,
+    ITransactionCoordinator transactions) : IRequisitionCommands
 {
     private readonly OutboundDbContext _db = db;
     private readonly IOutboundStockWriter _stockWriter = stockWriter;
@@ -162,7 +164,9 @@ internal sealed class RequisitionCommands(
         // 这里只在内存里改单据，save 放在库存释放成功之后，失败则整体不落库。
         order.ReleaseAllocations();
 
-        // 再释放库存（库存域事务）：此时已经确认单据允许释放
+        // 释放库存与单据回退同一事务：任一步失败整体回滚
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
         var released = await _stockWriter.ReleaseAsync(order.RequisitionNo, cancellationToken);
 
         if (released == 0)
@@ -171,6 +175,7 @@ internal sealed class RequisitionCommands(
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
     }
 
     public async Task ShipAsync(long id, CancellationToken cancellationToken)
@@ -183,10 +188,13 @@ internal sealed class RequisitionCommands(
         // 旧实现先发货、后校验，状态不符时抛错但货已经进在途仓了（R07）
         order.MarkShipped();
 
-        // 库存搬迁（实体仓 → 在途虚仓）。失败则整体不落库，单据仍停在待发货
+        // 库存搬迁与状态推进同一事务：失败时货不会半路停在在途仓
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
         await _stockWriter.ShipToTransitAsync(order.RequisitionNo, cancellationToken);
 
         await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
     }
 
     public async Task<RequisitionDto?> GetAsync(long id, CancellationToken cancellationToken)

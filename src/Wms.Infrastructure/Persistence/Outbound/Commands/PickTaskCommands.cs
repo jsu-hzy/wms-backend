@@ -2,21 +2,24 @@ using Microsoft.EntityFrameworkCore;
 using Wms.Application.Outbound;
 using Wms.Domain.Common;
 using Wms.Domain.Outbound;
+using Wms.Infrastructure.Persistence.Transactions;
 
 namespace Wms.Infrastructure.Persistence.Outbound.Commands;
 
 /// <summary>
 /// 拣货作业实现。
 ///
-/// 顺序原则：**先动库存、后改任务状态**。
-/// 反过来（先提交任务再扣库存）一旦扣减失败，任务已经是"待发货"，
-/// 而货还在货架上，发货环节会凭空少一批货，且没人知道是这一步出的问题。
-/// 当前顺序最坏情况是"库存扣了、任务没提交"——同一批货被拣两次会被
-/// 分配量校验挡住，属于可见故障。
+/// 提交动作的四件事（任务状态、库存扣减、剩余占用释放、要料单回写）
+/// 现在在**同一个事务**里：任何一步失败都整体回滚。
+///
+/// 改造前的顺序是"先扣库存（独立事务），再改任务状态"：
+/// 一旦第二步失败，库存已经扣了、任务仍是拣货中，重试会把同一批货再扣一次。
+/// 这类错误只在并发或异常路径出现，正常点一次永远看不到。
 /// </summary>
 internal sealed class PickTaskCommands(
     OutboundDbContext db,
-    IOutboundStockWriter stockWriter) : IPickTaskCommands
+    IOutboundStockWriter stockWriter,
+    ITransactionCoordinator transactions) : IPickTaskCommands
 {
     private readonly OutboundDbContext _db = db;
     private readonly IOutboundStockWriter _stockWriter = stockWriter;
@@ -64,6 +67,9 @@ internal sealed class PickTaskCommands(
         // 反过来会出现"库存已扣、任务却因为状态不符提交失败"——货出了账没变
         task.Submit();
 
+        // 从这里开始一个事务：任务状态 + 库存扣减 + 剩余释放 + 单据回写
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
         await _stockWriter.IssueOutAsync(
             new IssueOutRequest(
                 task.MaterialId,
@@ -95,6 +101,7 @@ internal sealed class PickTaskCommands(
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
     }
 
     private async Task<PickTask> LoadAsync(long id, CancellationToken cancellationToken) =>
