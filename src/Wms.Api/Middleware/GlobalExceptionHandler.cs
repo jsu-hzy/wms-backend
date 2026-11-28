@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Wms.Application.Common;
 using Wms.Domain.Common;
 
@@ -52,6 +54,33 @@ public sealed class GlobalExceptionHandler(
             });
         }
 
+        // 并发冲突不是"程序坏了"：行版本不匹配、唯一索引撞车、数据库死锁，
+        // 都属于"刷新后重试即可"的一类。统一映射 409（Conflict），
+        // 让前端能提示"数据已被他人修改"，而不是弹一个"系统错误"（R10）。
+        if (exception is DbUpdateConcurrencyException or SqlException { Number: 1205 }
+            || exception is DbUpdateException { InnerException: SqlException { Number: 2601 or 2627 } })
+        {
+            logger.LogWarning(
+                "并发冲突：{Path} - {Type}",
+                httpContext.Request.Path,
+                exception.GetType().Name);
+
+            httpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+
+            return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = httpContext,
+                Exception = exception,
+                ProblemDetails = new ProblemDetails
+                {
+                    Status = StatusCodes.Status409Conflict,
+                    Title = "数据冲突",
+                    Detail = "这条数据刚被其他操作修改或已存在，请刷新后重试。",
+                    Type = "https://httpstatuses.io/409"
+                }
+            });
+        }
+
         if (exception is not DomainException domainException)
         {
             // 交给框架默认处理（500）。这里不吞掉，是为了让真正的 bug 保持刺眼。
@@ -64,7 +93,7 @@ public sealed class GlobalExceptionHandler(
             httpContext.Request.Path,
             domainException.Message);
 
-        httpContext.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+            httpContext.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
 
         return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {

@@ -205,6 +205,26 @@ app.MapAuthEndpoints();
 
 app.MapInboundEndpoints();
 
+// 库存域写操作（盘点建计划 / 开始 / 录数 / 过账）要求 inventory.adjust。
+// 删掉裸过账接口后，这里是仅剩的直接改库存入口，必须挂权限点（R06 的后半）
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/inventory")
+               && !HttpMethods.IsGet(context.Request.Method)
+               && !HttpMethods.IsHead(context.Request.Method),
+    branch => branch.Use(async (context, next) =>
+    {
+        var granted = context.User.FindAll(PermissionEndpointExtensions.PermissionClaimType)
+            .Any(claim => claim.Value == "inventory.adjust");
+
+        if (!granted)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        await next();
+    }));
+
 app.MapInventoryEndpoints();
 
 // 出库写操作要求 outbound.pick.claim 权限点

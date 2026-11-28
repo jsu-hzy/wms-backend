@@ -18,7 +18,8 @@ public sealed class StocktakeTests(WmsApiFactory factory) : IClassFixture<WmsApi
     [
         "masterdata.view", "masterdata.write",
         "inbound.view", "inbound.receive",
-        "outbound.pick.claim", "inventory.view"
+        "outbound.pick.claim", "inventory.view",
+        "inventory.adjust"
     ];
 
     [Fact]
@@ -130,6 +131,59 @@ public sealed class StocktakeTests(WmsApiFactory factory) : IClassFixture<WmsApi
 
         // 最终 8 − 3 = 5：盘出的 2 件差异被修正，盘后的出库被保留
         Assert.Equal(5m, (await BalancesAsync(client, materialId)).Sum(x => x.OnHand));
+    }
+
+    [Fact]
+    public async Task 无库存调整权限_盘点写接口返回403()
+    {
+        // 只有查看权限：能看到库存，但不能建计划/过账
+        var client = factory.CreateClientWithPermissions("inventory.view", "masterdata.view");
+        var zone = await FirstStockedZoneAsync(client);
+        var warehouseId = await WarehouseIdAsync(client);
+
+        var response = await client.PostAsJsonAsync("/api/inventory/stocktake/plans", new
+        {
+            planNo = UniqueCode("ZZ-DENY"),
+            warehouseId,
+            zoneId = zone.Id,
+            plannedDate = DateOnly.FromDateTime(DateTime.Today).ToString("yyyy-MM-dd"),
+            stocktakeMode = 2,
+            blindCount = false
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task 并发建同号计划_不会返回500()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var zone = await FirstStockedZoneAsync(client);
+        var warehouseId = await WarehouseIdAsync(client);
+        var planNo = UniqueCode("ZZ-RACE");
+        var today = DateOnly.FromDateTime(DateTime.Today).ToString("yyyy-MM-dd");
+
+        var body = new
+        {
+            planNo,
+            planName = "并发建计划",
+            warehouseId,
+            zoneId = zone.Id,
+            plannedDate = today,
+            stocktakeMode = 2,
+            blindCount = false
+        };
+
+        var responses = await Task.WhenAll(
+            client.PostAsJsonAsync("/api/inventory/stocktake/plans", body),
+            client.PostAsJsonAsync("/api/inventory/stocktake/plans", body));
+
+        var codes = responses.Select(r => (int)r.StatusCode).ToArray();
+
+        // 唯一索引撞车属于并发冲突，应该是 409（或先被预检拦成 422），绝不能是 500
+        Assert.DoesNotContain(500, codes);
+        Assert.Equal(1, codes.Count(code => code == 201));
     }
 
     // ── 辅助 ──────────────────────────────────────────
