@@ -15,7 +15,11 @@ public interface IPickTaskCommands
     Task StartPickingAsync(long id, CancellationToken cancellationToken);
 
     /// <summary>扫码拣货（累加已拣数量，不超需求）。</summary>
-    Task ScanAsync(long id, decimal quantity, CancellationToken cancellationToken);
+    /// <param name="id">任务 Id。</param>
+    /// <param name="quantity">本次扫码数量。</param>
+    /// <param name="labelCode">扫到的标签码；传了就校验物料/效期/库区/可用，不传只校验数量（兼容旧调用）。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    Task ScanAsync(long id, decimal quantity, string? labelCode, CancellationToken cancellationToken);
 
     /// <summary>
     /// 提交拣货：扣减库存并推进任务到待发货。

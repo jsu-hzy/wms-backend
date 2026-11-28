@@ -37,9 +37,20 @@ internal sealed class PickTaskCommands(
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task ScanAsync(long id, decimal quantity, CancellationToken cancellationToken)
+    public async Task ScanAsync(long id, decimal quantity, string? labelCode, CancellationToken cancellationToken)
     {
         var task = await LoadAsync(id, cancellationToken);
+
+        // 校验放在累加之前：扫错标签不能让已拣数量先加一次，
+        // 否则重扫正确标签就会超额（数量已经脏了，状态却看不出来）
+        if (!string.IsNullOrWhiteSpace(labelCode))
+        {
+            await _stockWriter.EnsureScannableAsync(
+                task.MaterialId,
+                task.ZoneId,
+                labelCode,
+                cancellationToken);
+        }
 
         task.Scan(Quantity.Of(quantity));
         await _db.SaveChangesAsync(cancellationToken);
@@ -49,7 +60,10 @@ internal sealed class PickTaskCommands(
     {
         var task = await LoadAsync(id, cancellationToken);
 
-        // 先按挑出的数量扣库存；扣减失败会抛异常，任务状态保持不变
+        // 先校验并推进状态（只在内存里），再动库存：
+        // 反过来会出现"库存已扣、任务却因为状态不符提交失败"——货出了账没变
+        task.Submit();
+
         await _stockWriter.IssueOutAsync(
             new IssueOutRequest(
                 task.MaterialId,
@@ -60,7 +74,14 @@ internal sealed class PickTaskCommands(
                 task.RequisitionOrderLineNo),
             cancellationToken);
 
-        task.Submit();
+        // 部分拣货：把这一行剩余的占用立刻放掉。
+        // 不释放的话，没拣的那部分会永久锁着可用量，别人永远分配不到（T-C2-04）。
+        var unconsumed = task.AllocatedQuantity.Value - task.PickedQuantity.Value;
+
+        if (unconsumed > 0m && task.RequisitionOrderLineNo is int lineNo)
+        {
+            await _stockWriter.ReleaseLineAsync(task.RequisitionNo, lineNo, cancellationToken);
+        }
 
         // 回写要料单进度：不写的话订单会永远停在「已分配」，
         // 计划员看不到"货已经拣出来了"，也就不会去安排发货。

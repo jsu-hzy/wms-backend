@@ -43,6 +43,30 @@ public interface IOutboundStockWriter
     Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken);
 
     /// <summary>
+    /// 释放某一行的占用（部分拣货后回退剩余量）。
+    ///
+    /// 为什么要按行而不是按单？一张单多行时，只拣完第 1 行就顺手整单释放，
+    /// 会把第 2 行还在拣的占用一起放掉 —— 那正是 R08 的另一面。
+    /// </summary>
+    /// <param name="sourceNo">来源单号。</param>
+    /// <param name="sourceLineNo">来源行号。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>释放的占用条数。</returns>
+    Task<int> ReleaseLineAsync(string sourceNo, int sourceLineNo, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 扫码校验：确认扫到的标签确实是任务要的货，且可用、未过期、在本库区。
+    ///
+    /// 为什么放在库存域？"这个标签是什么物料、在哪、什么状态、是否过期"
+    /// 只有库存域有这些数据；出库域拿着任务单查不到标签。
+    /// </summary>
+    Task EnsureScannableAsync(
+        long materialId,
+        long zoneId,
+        string labelCode,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// 拣货出库：把已占用的库存真正扣掉，并写一条出库流水。
     ///
     /// 必须按占用记录扣，不能直接扣余额 —— 那样会绕过"先分配再出库"的保护，

@@ -90,7 +90,65 @@ internal sealed class OutboundStockWriter(
         }
     }
 
-    public async Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken)
+    public async Task EnsureScannableAsync(
+        long materialId,
+        long zoneId,
+        string labelCode,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(labelCode))
+        {
+            throw new DomainException("扫码必须提供标签码。");
+        }
+
+        var code = labelCode.Trim();
+
+        var label = await inventoryDb.Labels
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.LabelCode == code, cancellationToken)
+            ?? throw new DomainException($"标签 {code} 不存在。");
+
+        if (label.MaterialId != materialId)
+        {
+            throw new DomainException(
+                $"标签 {code} 属于物料 {label.MaterialId}，与任务物料 {materialId} 不符。");
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+
+        if (label.ExpiryDate is { } expiry && expiry < today)
+        {
+            throw new DomainException($"标签 {code} 已于 {expiry:yyyy-MM-dd} 过期，不能出库。");
+        }
+
+        var rows = await inventoryDb.Balances
+            .AsNoTracking()
+            .Where(x => x.LabelId == label.Id)
+            .Select(x => new { x.ZoneId, x.Status, x.OnHand })
+            .ToListAsync(cancellationToken);
+
+        // 必须是「本库区 + 可用 + 还有量」：只校验物料不够 ——
+        // 同一个物料的货可能被冻结、也可能在别的库区，扫了也拿不到。
+        var usable = rows.Any(x =>
+            x.ZoneId == zoneId && x.Status == InventoryStatus.Available && x.OnHand.Value > 0m);
+
+        if (!usable)
+        {
+            throw new DomainException(
+                $"标签 {code} 在任务库区没有可用库存（可能已拣完、被冻结或不在该库区）。");
+        }
+    }
+
+    public async Task<int> ReleaseAsync(string sourceNo, CancellationToken cancellationToken) =>
+        await ReleaseCoreAsync(sourceNo, null, cancellationToken);
+
+    public async Task<int> ReleaseLineAsync(string sourceNo, int sourceLineNo, CancellationToken cancellationToken) =>
+        await ReleaseCoreAsync(sourceNo, sourceLineNo, cancellationToken);
+
+    private async Task<int> ReleaseCoreAsync(
+        string sourceNo,
+        int? sourceLineNo,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(sourceNo))
         {
@@ -104,7 +162,9 @@ internal sealed class OutboundStockWriter(
             await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
 
             var allocations = await inventoryDb.Allocations
-                .Where(x => x.SourceNo == sourceNo && x.Status == AllocationStatus.Active)
+                .Where(x => x.SourceNo == sourceNo
+                            && x.Status == AllocationStatus.Active
+                            && (sourceLineNo == null || x.SourceLineNo == sourceLineNo))
                 .ToListAsync(cancellationToken);
 
             if (allocations.Count == 0)

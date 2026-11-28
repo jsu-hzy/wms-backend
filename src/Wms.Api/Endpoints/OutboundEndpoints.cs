@@ -99,13 +99,14 @@ public static class OutboundEndpoints
         group.MapPost("/pick-tasks/{id:long}/scan", async (
                 long id,
                 decimal quantity,
+                string? labelCode,
                 IPickTaskCommands commands,
                 CancellationToken cancellationToken) =>
             {
-                await commands.ScanAsync(id, quantity, cancellationToken);
+                await commands.ScanAsync(id, quantity, labelCode, cancellationToken);
                 return Results.NoContent();
             })
-            .WithSummary("扫码拣货（累加，不超需求）");
+            .WithSummary("扫码拣货（可传 labelCode 校验物料/效期/库区）");
 
         group.MapPost("/pick-tasks/{id:long}/submit", async (
                 long id,
