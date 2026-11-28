@@ -314,6 +314,179 @@ internal sealed class InboundStockWriter(
                 toBalance.OnHand.Value);
     }
 
+    /// <summary>
+    /// 质检放行：把同一标签的待检余额按结果拆成「可用」与「扣减」。
+    /// 与收货/上架一样，不含事务控制：有环境事务就加入，没有就自建。
+    /// </summary>
+    public async Task<InspectStockResult> InspectAsync(
+        InspectStockRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.QualifiedQuantity < 0m || request.UnqualifiedQuantity < 0m)
+        {
+            throw new DomainException("质检数量不能为负数。");
+        }
+
+        var total = request.QualifiedQuantity + request.UnqualifiedQuantity;
+
+        if (total <= 0m)
+        {
+            throw new DomainException("质检数量必须大于 0：合格与不合格不能都是 0。");
+        }
+
+        var labelCode = request.LabelCode?.Trim();
+
+        if (string.IsNullOrWhiteSpace(labelCode))
+        {
+            throw new DomainException("质检放行必须指定标签码。");
+        }
+
+        var label = await inventoryDb.Labels
+            .FirstOrDefaultAsync(x => x.LabelCode == labelCode, cancellationToken)
+            ?? throw new DomainException($"标签 {labelCode} 不存在，无法质检放行。");
+
+        if (transactions.HasActiveTransaction)
+        {
+            await transactions.EnlistAsync(inventoryDb, cancellationToken);
+
+            var enrolled = await ApplyInspectionAsync(request, label, total, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+
+            return enrolled;
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+
+            var result = await ApplyInspectionAsync(request, label, total, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return result;
+        });
+    }
+
+    /// <summary>
+    /// 质检的核心写入：待检余额 → 可用余额 / 扣减。
+    /// 每次余额变动都配一条流水，这是对账能算出 0 差异的唯一保证。
+    /// </summary>
+    private async Task<InspectStockResult> ApplyInspectionAsync(
+        InspectStockRequest request,
+        Label label,
+        decimal total,
+        CancellationToken cancellationToken)
+    {
+        var inspection = await inventoryDb.Balances
+            .FirstOrDefaultAsync(
+                x => x.LabelId == label.Id && x.Status == InventoryStatus.Inspection,
+                cancellationToken)
+            ?? throw new DomainException(
+                $"标签 {label.LabelCode} 没有待检库存：可能已经质检过，或该物料免检。");
+
+        if (total > inspection.OnHand.Value)
+        {
+            throw new DomainException(
+                $"质检数量 {total} 超过待检数量 {inspection.OnHand.Value}。");
+        }
+
+        decimal availableAfter = 0m;
+
+        // ── 合格部分：待检 → 可用（同标签、同货位、同批次，只是状态不同）
+        if (request.QualifiedQuantity > 0m)
+        {
+            var available = await inventoryDb.Balances
+                .FirstOrDefaultAsync(
+                    x => x.LabelId == label.Id
+                         && x.LocationId == inspection.LocationId
+                         && x.Status == InventoryStatus.Available,
+                    cancellationToken);
+
+            if (available is null)
+            {
+                available = InventoryBalance.Create(
+                    labelId: label.Id,
+                    materialId: label.MaterialId,
+                    warehouseId: inspection.WarehouseId,
+                    zoneId: inspection.ZoneId,
+                    locationId: inspection.LocationId,
+                    batchNo: inspection.BatchNo,
+                    status: InventoryStatus.Available,
+                    expiryDate: inspection.ExpiryDate);
+
+                inventoryDb.Balances.Add(available);
+            }
+
+            var inspectionBefore = inspection.OnHand.Value;
+            inspection.Decrease(Quantity.Of(request.QualifiedQuantity));
+
+            inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: inspection.WarehouseId,
+                zoneId: inspection.ZoneId,
+                locationId: inspection.LocationId,
+                moveType: StockMoveType.InspectionPass,
+                quantityDelta: -request.QualifiedQuantity,
+                beforeOnHand: inspectionBefore,
+                sourceType: SourceTypeReceipt,
+                sourceNo: request.SourceNo,
+                balanceId: inspection.Id,
+                batchNo: label.BatchNo,
+                sourceLineNo: request.SourceLineNo,
+                remark: "质检合格：待检转出"));
+
+            var availableBefore = available.OnHand.Value;
+            available.Increase(Quantity.Of(request.QualifiedQuantity));
+
+            inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: available.WarehouseId,
+                zoneId: available.ZoneId,
+                locationId: available.LocationId,
+                moveType: StockMoveType.InspectionPass,
+                quantityDelta: request.QualifiedQuantity,
+                beforeOnHand: availableBefore,
+                sourceType: SourceTypeReceipt,
+                sourceNo: request.SourceNo,
+                balanceId: available.Id == 0 ? null : available.Id,
+                batchNo: label.BatchNo,
+                sourceLineNo: request.SourceLineNo,
+                remark: "质检合格：转入可用"));
+
+            availableAfter = available.OnHand.Value;
+        }
+
+        // ── 不合格部分：直接扣减。实物走拒收单退运，系统不留账。
+        // 为什么不转 Frozen？冻结功能（S-B1）还没落地，转过去会变成"冻着但没人能解"。
+        if (request.UnqualifiedQuantity > 0m)
+        {
+            var before = inspection.OnHand.Value;
+            inspection.Decrease(Quantity.Of(request.UnqualifiedQuantity));
+
+            inventoryDb.Transactions.Add(InventoryTransaction.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: inspection.WarehouseId,
+                zoneId: inspection.ZoneId,
+                locationId: inspection.LocationId,
+                moveType: StockMoveType.RejectOut,
+                quantityDelta: -request.UnqualifiedQuantity,
+                beforeOnHand: before,
+                sourceType: SourceTypeReceipt,
+                sourceNo: request.SourceNo,
+                balanceId: inspection.Id,
+                batchNo: label.BatchNo,
+                sourceLineNo: request.SourceLineNo,
+                remark: "质检不合格：扣减并生成拒收单"));
+        }
+
+        return new InspectStockResult(label.Id, availableAfter, inspection.OnHand.Value);
+    }
+
     /// <summary>按货位 Id 反查它所属的仓库与库区（目标货位需要现查）。</summary>
     private async Task<ReceivingSlot> ResolveLocationAsync(long locationId, CancellationToken cancellationToken)
     {

@@ -149,7 +149,9 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
     {
         var client = factory.CreateClientWithPermissions(AllPermissions);
 
-        var materialId = await CreateMaterialAsync(client, "入库全流程物料");
+        // 非免检：这份数据要真的走一遍「点收 → 质检 → 上架」，
+        // 免检物料没有待检余额，质检会被拒（T-A3-05）
+        var materialId = await CreateMaterialAsync(client, "入库全流程物料", inspectionExempt: false);
         var warehouseId = await ResolveWarehouseIdAsync(client);
         var supplierId = await ResolveSupplierIdAsync(client);
         var targetLocationId = await ResolveStorageLocationIdAsync(client);
@@ -189,7 +191,8 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
             qualifiedQuantity = quantity,
             unqualifiedQuantity = 0m
         });
-        Assert.Equal(HttpStatusCode.NoContent, inspected.StatusCode);
+        // 质检返回 200 + 摘要（合格量 / 不合格量 / 拒收单号），不再是 204
+        Assert.Equal(HttpStatusCode.OK, inspected.StatusCode);
 
         var putaway = await client.PostAsync(
             $"{ReceiptsPath}/{id}/lines/1/putaway?targetLocationId={targetLocationId}",
@@ -257,7 +260,10 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
     private static string UniqueCode(string prefix) =>
         $"{prefix}-{Guid.NewGuid().ToString("N")[..12]}";
 
-    private static async Task<long> CreateMaterialAsync(HttpClient client, string name)
+    private static async Task<long> CreateMaterialAsync(
+        HttpClient client,
+        string name,
+        bool inspectionExempt = true)
     {
         var response = await client.PostAsJsonAsync(MaterialsPath, new
         {
@@ -266,8 +272,8 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
             baseUnitCode = "KG",
             isBatchManaged = false,
             isShelfLifeManaged = false,
-            // 免检：点收后直接进「可用」，否则要等质检放行才可分配
-            isInspectionExempt = true,
+            // 免检：点收后直接进「可用」；要走质检链路的用例传 false
+            isInspectionExempt = inspectionExempt,
             safetyStock = 0m
         });
 

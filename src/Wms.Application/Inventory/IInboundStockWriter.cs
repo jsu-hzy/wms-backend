@@ -31,4 +31,16 @@ public interface IInboundStockWriter
     /// 一条 0 增量的流水既通不过约束，也回答不了货位的去向。
     /// </summary>
     Task<PutawayStockResult> PutawayAsync(PutawayStockRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 质检放行：把同一标签的「待检」余额按检验结果拆开。
+    ///
+    /// 合格部分：待检 −q、同货位可用 +q，写两条 InspectionPass 流水（净 0）；
+    /// 不合格部分：待检 −q，写一条 RejectOut 流水（负增量），实物由拒收单走退运。
+    ///
+    /// 为什么必须由库存域做，而不是在入库用例里改余额？
+    /// 因为"改余额必须写流水"这条约束只在这里被保证；用例层直接改，迟早出现
+    /// 余额变了、流水没写，对账就永远对不上。
+    /// </summary>
+    Task<InspectStockResult> InspectAsync(InspectStockRequest request, CancellationToken cancellationToken);
 }

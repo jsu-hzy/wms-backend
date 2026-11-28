@@ -53,10 +53,14 @@ public sealed record ReceiveLineRequest(
 /// <param name="LineNumber">行号。</param>
 /// <param name="QualifiedQuantity">合格数量。</param>
 /// <param name="UnqualifiedQuantity">不合格数量。</param>
+/// <param name="RejectReason">拒收原因；不填时默认「IQC 判定不合格」，会写进自动生成的拒收单。</param>
+/// <param name="Remark">备注（不合格描述），写入质检单。</param>
 public sealed record SubmitInspectionRequest(
     int LineNumber,
     decimal QualifiedQuantity,
-    decimal UnqualifiedQuantity);
+    decimal UnqualifiedQuantity,
+    string? RejectReason = null,
+    string? Remark = null);
 
 /// <summary>收货单对外形状。</summary>
 /// <param name="Id">主键。</param>
@@ -99,3 +103,53 @@ public sealed record ReceiptOrderLineDto(
     string? BatchNo,
     DateOnly? ExpiryDate,
     byte Status);
+
+/// <summary>
+/// 质检提交结果。
+///
+/// 为什么从 204 改成 200 带摘要？因为「合格多少、不合格多少、生成了哪张拒收单」
+/// 是操作员必须当场看到的信息 —— 只回 204，他得自己再翻三个页面才能确认。
+/// </summary>
+/// <param name="InspectionNo">质检单号。</param>
+/// <param name="InspectedQuantity">检验数量（= 待检量）。</param>
+/// <param name="QualifiedQuantity">合格数量。</param>
+/// <param name="UnqualifiedQuantity">不合格数量。</param>
+/// <param name="Result">判定结果（2 合格 / 3 不合格 / 4 让步接收）。</param>
+/// <param name="RejectNo">自动生成的拒收单号；全部合格时为空。</param>
+public sealed record InspectionResultDto(
+    string InspectionNo,
+    decimal InspectedQuantity,
+    decimal QualifiedQuantity,
+    decimal UnqualifiedQuantity,
+    byte Result,
+    string? RejectNo);
+
+/// <summary>质检单查询形状。</summary>
+public sealed record InspectionDto(
+    long Id,
+    string InspectionNo,
+    long ReceiptOrderLineId,
+    decimal InspectedQuantity,
+    decimal QualifiedQuantity,
+    decimal UnqualifiedQuantity,
+    byte Result,
+    DateTime? InspectedAt);
+
+/// <summary>拒收单查询形状。</summary>
+public sealed record RejectOrderDto(
+    long Id,
+    string RejectNo,
+    long ReceiptOrderId,
+    long ReceiptOrderLineId,
+    long MaterialId,
+    string UnitCode,
+    decimal RejectQuantity,
+    string RejectReason,
+    byte Status,
+    DateTime? HandledAt);
+
+/// <summary>
+/// 处置拒收单。
+/// <param name="Target">2 已退回供应商 / 3 已报废。</param>
+/// </summary>
+public sealed record HandleRejectRequest(byte Target);

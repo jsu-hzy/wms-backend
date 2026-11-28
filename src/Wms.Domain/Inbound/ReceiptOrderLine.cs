@@ -239,8 +239,18 @@ public sealed class ReceiptOrderLine
     /// 不合格部分必须已经在质检环节转成拒收单 —— 所以到这里仍可视为"该上架的已经上架"。
     /// 全不合格与全拒收不允许上架：那等于把不良品混进可用库存。
     /// </summary>
-    public void MarkPutaway()
+    /// <param name="inspectionExempt">
+    /// 物料是否免检。免检物料没有质检环节（质检会因「没有待检库存」被拒），
+    /// 所以「已收」就是它的可上架起点；需检物料仍必须质检出结果。
+    /// </param>
+    public void MarkPutaway(bool inspectionExempt = false)
     {
+        if (inspectionExempt && Status == ReceiptLineStatus.Received)
+        {
+            Status = ReceiptLineStatus.Putaway;
+            return;
+        }
+
         if (Status is not (ReceiptLineStatus.Qualified or ReceiptLineStatus.PartiallyQualified))
         {
             throw new DomainException(

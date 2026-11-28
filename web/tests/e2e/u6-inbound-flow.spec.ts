@@ -19,10 +19,14 @@ async function login(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/master-data\/materials/);
 }
 
-async function totalOnHand(page: Page, headers: Record<string, string>): Promise<number> {
+async function totalOnHand(
+  page: Page,
+  headers: Record<string, string>,
+  materialId: number
+): Promise<number> {
   const response = await page.request.get('/api/reports/inventory-onhand', { headers });
   const rows = (await response.json()) as { materialId: number; onHand: number }[];
-  return rows.filter((row) => row.materialId === 1).reduce((sum, row) => sum + row.onHand, 0);
+  return rows.filter((row) => row.materialId === materialId).reduce((sum, row) => sum + row.onHand, 0);
 }
 
 test('入库全流程：点收 → 质检 → 上架，单据完成且库存落到正式货位', async ({ page }) => {
@@ -35,7 +39,25 @@ test('入库全流程：点收 → 质检 → 上架，单据完成且库存落�
   const receiptNo = `ZZ-E2E-RC-${Date.now()}`;
   const quantity = 4;
 
-  const before = await totalOnHand(page, headers);
+  // 必须用「需检物料」：免检物料没有待检余额，质检会被后端拒绝（T-A3-05），
+  // 而这条用例要验证的正是「点收 → 质检 → 上架」这条链路
+  const materialCode = `ZZ-E2E-MAT-${Date.now()}`;
+  const material = await page.request.post('/api/master-data/materials', {
+    headers,
+    data: {
+      materialCode,
+      materialName: 'E2E 入库物料（需检）',
+      baseUnitCode: 'KG',
+      isBatchManaged: false,
+      isShelfLifeManaged: false,
+      isInspectionExempt: false,
+      safetyStock: 0
+    }
+  });
+  expect(material.status(), await material.text()).toBe(201);
+  const materialId = ((await material.json()) as { id: number }).id;
+
+  const before = await totalOnHand(page, headers, materialId);
 
   // 1) 建单（采购收货，供应商 1）
   const created = await page.request.post('/api/inbound/receipts', {
@@ -45,7 +67,7 @@ test('入库全流程：点收 → 质检 → 上架，单据完成且库存落�
       warehouseId: 1,
       sourceType: 1,
       supplierId: 1,
-      lines: [{ materialId: 1, unitCode: 'KG', expectedQuantity: quantity }]
+      lines: [{ materialId, unitCode: 'KG', expectedQuantity: quantity }]
     }
   });
   expect(created.status(), await created.text()).toBe(201);
@@ -94,6 +116,6 @@ test('入库全流程：点收 → 质检 → 上架，单据完成且库存落�
   expect(((await detail.json()) as { status: number }).status).toBe(4);
 
   // 8) 关键断言：总现存量净增加 = 收货数量（上架是移库，不应重复计数）
-  const after = await totalOnHand(page, headers);
+  const after = await totalOnHand(page, headers, materialId);
   expect(after).toBeCloseTo(before + quantity, 4);
 });

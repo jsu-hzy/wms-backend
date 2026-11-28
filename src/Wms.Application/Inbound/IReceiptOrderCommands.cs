@@ -21,8 +21,27 @@ public interface IReceiptOrderCommands
     /// <summary>开始质检（已收 → 质检中）。</summary>
     Task StartInspectionAsync(long id, int lineNumber, CancellationToken cancellationToken);
 
-    /// <summary>提交质检结果（质检中 → 合格 / 不合格）。</summary>
-    Task SubmitInspectionAsync(long id, SubmitInspectionRequest request, CancellationToken cancellationToken);
+    /// <summary>
+    /// 提交质检结果（质检中 → 合格 / 部分合格 / 不合格）。
+    ///
+    /// 这一步会**真正改库存**：合格量从待检转可用，不合格量扣减并生成拒收单。
+    /// 返回质检摘要，让调用方不必再查三个接口才知道结果。
+    /// </summary>
+    Task<InspectionResultDto> SubmitInspectionAsync(long id, SubmitInspectionRequest request, CancellationToken cancellationToken);
+
+    /// <summary>某张收货单的质检记录（按行可以多次检验）。</summary>
+    Task<IReadOnlyList<InspectionDto>> ListInspectionsAsync(long receiptOrderId, CancellationToken cancellationToken);
+
+    /// <summary>拒收单列表（按状态筛选）。</summary>
+    Task<IReadOnlyList<RejectOrderDto>> ListRejectionsAsync(byte? status, int take, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 处置拒收单：退回供应商或报废。
+    ///
+    /// 库存已在质检时扣减，这里只收口状态 —— 货的账在判定那一刻就已经定了，
+    /// 再扣一次就是重复扣减。
+    /// </summary>
+    Task HandleRejectionAsync(long rejectOrderId, HandleRejectRequest request, CancellationToken cancellationToken);
 
     /// <summary>
     /// 上架：把该行已合格的货从收货暂存位移到目标货位，并生成上架任务记录。

@@ -79,10 +79,41 @@ public static class InboundEndpoints
                 IReceiptOrderCommands commands,
                 CancellationToken cancellationToken) =>
             {
-                await commands.SubmitInspectionAsync(id, request, cancellationToken);
+                var result = await commands.SubmitInspectionAsync(id, request, cancellationToken);
+
+                // 200 + 摘要：操作员需要当场看到"合格多少、不合格多少、生成了哪张拒收单"
+                return Results.Ok(result);
+            })
+            .WithSummary("提交质检结果：合格量转可用、不合格量扣减并生成拒收单");
+
+        group.MapGet("/receipts/{id:long}/inspections", async (
+                long id,
+                IReceiptOrderCommands commands,
+                CancellationToken cancellationToken) =>
+                Results.Ok(await commands.ListInspectionsAsync(id, cancellationToken)))
+            .WithSummary("收货单的质检记录");
+
+        group.MapGet("/rejections", async (
+                IReceiptOrderCommands commands,
+                byte? status,
+                int? take,
+                CancellationToken cancellationToken) =>
+                Results.Ok(await commands.ListRejectionsAsync(
+                    status,
+                    Math.Clamp(take ?? DefaultTake, 1, MaxTake),
+                    cancellationToken)))
+            .WithSummary("拒收单列表");
+
+        group.MapPost("/rejections/{id:long}/handle", async (
+                long id,
+                HandleRejectRequest request,
+                IReceiptOrderCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.HandleRejectionAsync(id, request, cancellationToken);
                 return Results.NoContent();
             })
-            .WithSummary("提交质检结果");
+            .WithSummary("处置拒收单：2 退回供应商 / 3 报废（库存已在质检时扣减）");
 
         group.MapPost("/receipts/{id:long}/lines/{lineNumber:int}/putaway", async (
                 long id,

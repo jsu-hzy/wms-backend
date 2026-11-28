@@ -1,11 +1,13 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Wms.Application.Common;
 using Wms.Application.Inbound;
 using Wms.Application.Inventory;
 using Wms.Contracts.Inbound;
 using Wms.Contracts.Inventory;
 using Wms.Domain.Common;
 using Wms.Domain.Inbound;
+using Wms.Infrastructure.Persistence.MasterData;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
 using Wms.Infrastructure.Persistence.Transactions;
 
@@ -20,14 +22,18 @@ namespace Wms.Infrastructure.Persistence.Inbound.Commands;
 /// </summary>
 internal sealed class ReceiptOrderCommands(
     InboundDbContext db,
+    MasterDataDbContext masterData,
     IInboundStockWriter stockWriter,
     ITransactionCoordinator transactions,
+    INumberGenerator numbers,
     IValidator<CreateReceiptOrderRequest> createValidator,
     IValidator<ReceiveLineRequest> receiveValidator,
     IValidator<SubmitInspectionRequest> inspectionValidator) : IReceiptOrderCommands
 {
     private readonly InboundDbContext _db = db;
+    private readonly MasterDataDbContext _masterData = masterData;
     private readonly IInboundStockWriter _stockWriter = stockWriter;
+    private readonly INumberGenerator _numbers = numbers;
 
     public async Task<long> CreateAsync(CreateReceiptOrderRequest request, CancellationToken cancellationToken)
     {
@@ -118,16 +124,180 @@ internal sealed class ReceiptOrderCommands(
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task SubmitInspectionAsync(long id, SubmitInspectionRequest request, CancellationToken cancellationToken)
+    public async Task<InspectionResultDto> SubmitInspectionAsync(
+        long id,
+        SubmitInspectionRequest request,
+        CancellationToken cancellationToken)
     {
         await CommandValidation.EnsureValidAsync(inspectionValidator, request, cancellationToken);
 
         var order = await LoadAsync(id, cancellationToken);
+        var line = order.GetLine(request.LineNumber);
 
-        order.SubmitInspection(
-            request.LineNumber,
-            Quantity.Of(request.QualifiedQuantity),
-            Quantity.Of(request.UnqualifiedQuantity));
+        var qualified = Quantity.Of(request.QualifiedQuantity);
+        var unqualified = Quantity.Of(request.UnqualifiedQuantity);
+
+        // 待检量在领域方法执行前取：执行后行上的数量已变，再读就不是"检验了多少"
+        var inspected = line.PendingInspectionQuantity;
+
+        // 取号放在事务之外：号段允许跳号，但不该因为业务失败把号锁在事务里等回滚
+        var inspectionNo = await _numbers.NextAsync("IQC", cancellationToken);
+
+        // 先做领域校验（状态、合格+不合格=待检、数量关系），不合法连事务都不开
+        order.SubmitInspection(request.LineNumber, qualified, unqualified);
+
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
+        // 这一步是 R03 的修复核心：质检结果真的回写库存
+        await _stockWriter.InspectAsync(
+            new InspectStockRequest(
+                LabelCode: $"{order.ReceiptNo}-{request.LineNumber}",
+                QualifiedQuantity: qualified.Value,
+                UnqualifiedQuantity: unqualified.Value,
+                SourceNo: order.ReceiptNo,
+                SourceLineNo: request.LineNumber),
+            cancellationToken);
+
+        var inspection = InspectionOrder.Create(
+            inspectionNo,
+            line.Id,
+            line.MaterialId,
+            inspected,
+            remark: request.Remark);
+
+        inspection.Complete(
+            qualified,
+            unqualified,
+            inspectorId: null,
+            inspectedAt: DateTime.Now,
+            remark: request.Remark);
+
+        _db.InspectionOrders.Add(inspection);
+
+        string? rejectNo = null;
+
+        // 不合格必须开单：只记在行上，三个月后就没人说得清这批货去哪了
+        if (unqualified.Value > 0m)
+        {
+            rejectNo = await _numbers.NextAsync("REJECT", cancellationToken);
+
+            var reason = string.IsNullOrWhiteSpace(request.RejectReason)
+                ? "IQC 判定不合格"
+                : request.RejectReason.Trim();
+
+            _db.RejectOrders.Add(RejectOrder.Create(
+                rejectNo,
+                order.Id,
+                line.Id,
+                line.MaterialId,
+                unqualified,
+                line.UnitCode,
+                reason));
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+
+        return new InspectionResultDto(
+            inspectionNo,
+            inspected.Value,
+            qualified.Value,
+            unqualified.Value,
+            (byte)inspection.Result,
+            rejectNo);
+    }
+
+    public async Task<IReadOnlyList<InspectionDto>> ListInspectionsAsync(
+        long receiptOrderId,
+        CancellationToken cancellationToken)
+    {
+        var lineIds = await _db.ReceiptOrderLines
+            .Where(x => x.ReceiptOrderId == receiptOrderId)
+            .Select(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        if (lineIds.Count == 0)
+        {
+            // 单号不存在与"没有质检记录"要分开：前者应该 404，不能静默返回空数组
+            var exists = await _db.ReceiptOrders.AnyAsync(x => x.Id == receiptOrderId, cancellationToken);
+
+            if (!exists)
+            {
+                throw new DomainException($"收货单 {receiptOrderId} 不存在。");
+            }
+
+            return [];
+        }
+
+        return await _db.InspectionOrders
+            .AsNoTracking()
+            .Where(x => lineIds.Contains(x.ReceiptOrderLineId))
+            .OrderByDescending(x => x.Id)
+            .Select(x => new InspectionDto(
+                x.Id,
+                x.InspectionNo,
+                x.ReceiptOrderLineId,
+                x.InspectedQuantity.Value,
+                x.QualifiedQuantity.Value,
+                x.UnqualifiedQuantity.Value,
+                (byte)x.Result,
+                x.InspectedAt))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<RejectOrderDto>> ListRejectionsAsync(
+        byte? status,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        var query = _db.RejectOrders.AsNoTracking();
+
+        if (status.HasValue)
+        {
+            query = query.Where(x => (byte)x.Status == status.Value);
+        }
+
+        return await query
+            .OrderByDescending(x => x.Id)
+            .Take(take)
+            .Select(x => new RejectOrderDto(
+                x.Id,
+                x.RejectNo,
+                x.ReceiptOrderId,
+                x.ReceiptOrderLineId,
+                x.MaterialId,
+                x.UnitCode,
+                x.RejectQuantity.Value,
+                x.RejectReason,
+                (byte)x.Status,
+                x.HandledAt))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task HandleRejectionAsync(
+        long rejectOrderId,
+        HandleRejectRequest request,
+        CancellationToken cancellationToken)
+    {
+        var reject = await _db.RejectOrders
+            .FirstOrDefaultAsync(x => x.Id == rejectOrderId, cancellationToken)
+            ?? throw new DomainException($"拒收单 {rejectOrderId} 不存在。");
+
+        var now = DateTime.Now;
+
+        // 库存已在质检时扣减，这里只收口处置状态：
+        // 再做一次扣减就是重复扣减，账面会比实物少
+        switch (request.Target)
+        {
+            case 2:
+                reject.MarkReturned(now);
+                break;
+            case 3:
+                reject.MarkScrapped(now);
+                break;
+            default:
+                throw new DomainException("处置目标只能是 2（退回供应商）或 3（报废）。");
+        }
 
         await _db.SaveChangesAsync(cancellationToken);
     }
@@ -149,9 +319,15 @@ internal sealed class ReceiptOrderCommands(
             throw new DomainException($"第 {lineNumber} 行没有可上架的货。");
         }
 
-        // B3 之前只允许整行合格上架：部分合格行的合格量还没有从暂存位拆出来，
-        // 这时按"实收 − 拒收"上架会把不合格品一起搬进正式货位。
-        if (line.Status != ReceiptLineStatus.Qualified)
+        // 免检物料没有质检环节：收货即为可用，允许从「已收」直接上架。
+        // 需检物料仍必须质检出结果 —— 否则不合格品会被一起搬进正式货位。
+        var inspectionExempt = await _masterData.Materials
+            .AsNoTracking()
+            .Where(x => x.Id == line.MaterialId)
+            .Select(x => x.IsInspectionExempt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!inspectionExempt && line.Status != ReceiptLineStatus.Qualified)
         {
             throw new DomainException(
                 $"第 {lineNumber} 行当前为 {line.Status}，只有整行合格才能上架。");
@@ -161,7 +337,7 @@ internal sealed class ReceiptOrderCommands(
         // 旧实现先提交库存再校验：不合格行会把货移到正式货位之后才抛 422，
         // 重试时又因为"目标货位 == 当前货位"被拒，这一行就永久卡死。
         // 这里只在内存里推进状态，未提交；后续任何一步失败都会连状态一起回滚。
-        order.MarkLinePutaway(lineNumber);
+        order.MarkLinePutaway(lineNumber, inspectionExempt);
 
         await using var scope = await transactions.BeginAsync(_db, cancellationToken);
 

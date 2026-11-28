@@ -173,9 +173,9 @@ public sealed class ReceiptOrder : AuditedEntity
     }
 
     /// <summary>标记某行已上架，并在全部行终结后完成单据。</summary>
-    public void MarkLinePutaway(int lineNumber)
+    public void MarkLinePutaway(int lineNumber, bool inspectionExempt = false)
     {
-        GetLine(lineNumber).MarkPutaway();
+        GetLine(lineNumber).MarkPutaway(inspectionExempt);
         TryComplete();
     }
 

@@ -34,7 +34,8 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
     {
         var client = factory.CreateClientWithPermissions(AllPermissions);
 
-        var materialId = await CreateExemptMaterialAsync(client);
+        // 需检物料：质检要真的回写库存，免检物料没有待检余额会被拒
+        var materialId = await CreateInspectableMaterialAsync(client);
         var warehouseId = await ResolveWarehouseIdAsync(client);
         var supplierId = await ResolveSupplierIdAsync(client);
         var targetLocationId = await ResolveStorageLocationIdAsync(client);
@@ -71,7 +72,8 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
             qualifiedQuantity = quantity,
             unqualifiedQuantity = 0m
         });
-        Assert.Equal(HttpStatusCode.NoContent, inspected.StatusCode);
+        // 质检返回 200 + 摘要
+        Assert.Equal(HttpStatusCode.OK, inspected.StatusCode);
 
         var putawayUrl = $"{ReceiptsPath}/{receiptId}/lines/1/putaway?targetLocationId={targetLocationId}";
 
@@ -103,7 +105,7 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
     private static string UniqueCode(string prefix) =>
         $"{prefix}-{Guid.NewGuid().ToString("N")[..12]}";
 
-    private static async Task<long> CreateExemptMaterialAsync(HttpClient client)
+    private static async Task<long> CreateInspectableMaterialAsync(HttpClient client)
     {
         var response = await client.PostAsJsonAsync(MaterialsPath, new
         {
@@ -112,7 +114,7 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
             baseUnitCode = "KG",
             isBatchManaged = false,
             isShelfLifeManaged = false,
-            isInspectionExempt = true,
+            isInspectionExempt = false,
             safetyStock = 0m
         });
 

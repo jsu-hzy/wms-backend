@@ -44,3 +44,32 @@ public sealed record ReceiveInResult(
     long BalanceId,
     decimal OnHandAfter,
     byte InventoryStatus);
+
+/// <summary>
+/// 质检放行请求（入库域发起，库存域执行）。
+///
+/// 一次质检会把同一标签拆成两半：合格的那部分从「待检」移到「可用」，
+/// 不合格的那部分直接从待检余额扣掉（实物走拒收单退运）。
+/// 两件事必须在同一事务里完成 —— 只做一半会留下"合格了但仍不可用"
+/// 或"拒收了但账面还在"的裂缝，那正是这次改造要修的R03。
+/// </summary>
+/// <param name="LabelCode">标签码，约定为「收货单号-行号」。</param>
+/// <param name="QualifiedQuantity">合格数量（可 ≤ 待检余额）。</param>
+/// <param name="UnqualifiedQuantity">不合格数量，直接从待检余额扣减。</param>
+/// <param name="SourceNo">来源单号（收货单号），写进流水便于追溯。</param>
+/// <param name="SourceLineNo">来源行号。</param>
+public sealed record InspectStockRequest(
+    string LabelCode,
+    decimal QualifiedQuantity,
+    decimal UnqualifiedQuantity,
+    string SourceNo = "",
+    int? SourceLineNo = null);
+
+/// <summary>质检放行的库存结果。</summary>
+/// <param name="LabelId">标签 Id。</param>
+/// <param name="AvailableOnHandAfter">合格部分转入后的可用余额。</param>
+/// <param name="InspectionOnHandAfter">扣减后剩余的待检余额（正常应为 0）。</param>
+public sealed record InspectStockResult(
+    long LabelId,
+    decimal AvailableOnHandAfter,
+    decimal InspectionOnHandAfter);

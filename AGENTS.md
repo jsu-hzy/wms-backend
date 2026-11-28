@@ -188,7 +188,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 127 / 失败 0 / 跳过 0（领域 112 + API 15）
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 150 / 失败 0 / 跳过 0（领域 127 + API 23）
 
 # API 集成测试跑在独立测试库 WmsDb_Test 上，不碰开发库 WmsDb
 # 首次或想重置：tools\create-test-db.ps1（DROP+CREATE+41 表+3 视图，约 7 秒）
@@ -219,10 +219,11 @@ tools\restart-and-e2e.cmd
 
 ### 当前空着的（有意为之）
 
-- `Wms.Api.Tests`：**共 15 条，全部跑在 `WmsDb_Test` 上**（用 `tools/create-test-db.ps1` 重建，约 7 秒）。分三组：
+- `Wms.Api.Tests`：**共 23 条，全部跑在 `WmsDb_Test` 上**（用 `tools/create-test-db.ps1` 重建，约 7 秒）。分四组：
   - 4 条鉴权与校验（401 / 403 / 404 / 422）；
   - 6 条写入路径负向（重复物料编码、更新/停用目标不存在、库区仓库外键缺失、货位库区外键缺失、员工绑定不存在库区），断言 422 且相关表行数不变；
-  - **5 条写入成功路径**：建物料 201 + 列表可查字段一致、更新 204 + 再查已生效、建收货单 201 + 详情待收、**入库全流程（建单→点收→质检→上架）断言库存净增 = 收货量**、**并发两请求各 100（可用 178）断言一 201 一 422 且占用 ≤ 现存**。
+  - **5 条写入成功路径**：建物料 201 + 列表可查字段一致、更新 204 + 再查已生效、建收货单 201 + 详情待收、**入库全流程（建单→点收→质检→上架）断言库存净增 = 收货量**、**并发两请求各 100（可用 178）断言一 201 一 422 且占用 ≤ 现存**；
+  - **4 条质检回写**（B3-a）：部分合格 8/2 → 可用 8 / 待检 0 + 流水 `InspectionPass×2`+`RejectOut×1` + 拒收单 1 张 + 对账 0；合格量决定可分配量（要 9 拒、要 8 成）；全不合格余额清零且拒收单不可重复处置；数量不等 / 免检物料质检 / 重复提交均 422。
   仍未覆盖：删除/取消类动作、跨库区拣货拆单、报表与对账在测试库上的口径、以及"进程崩溃留下孤儿占用"这类故障注入。这部分仍由 `tools/verify.ps1` + `web/tests/e2e` 间接兜底。
 - 发货单 / 接收确认（`ShipmentOrder` / `ShipmentReceipt` 表已建未接）：出库目前止于"转在途仓"，对方接收后如何落账属于跨组织场景，未在 M0 范围
 
