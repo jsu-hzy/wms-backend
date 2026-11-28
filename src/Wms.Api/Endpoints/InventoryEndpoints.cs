@@ -101,16 +101,6 @@ public static class InventoryEndpoints
                 Results.Ok(await useCases.PostAsync(id, cancellationToken)))
             .WithSummary("盘点过账：按快照差异调整库存，计划转已完成");
 
-        group.MapPost("/stocktake/post", async (
-                StocktakePostRequest request,
-                IStocktakeStockWriter writer,
-                CancellationToken cancellationToken) =>
-            {
-                var result = await writer.PostAsync(request, cancellationToken);
-                return Results.Ok(result);
-            })
-            .WithSummary("盘点过账：以实盘数为准调平余额，写盘盈/盘亏流水（整单一个事务，同单不可重复过账）");
-
         return app;
     }
 }

@@ -222,6 +222,11 @@ internal sealed class StocktakeUseCases(
         var counted = allLines.Count(line => line.CountedQuantity is not null);
         var variance = allLines.Count(line => line.HasVariance);
 
+        // 盲盘：未完成前连"账面数"和"差异"都不返回。
+        // 前端隐藏字段没有意义 —— 打开开发者工具就能看到（R17）。
+        // 完成（已过账）之后才放开，供事后审计对账。
+        var masked = plan.BlindCount && plan.Status != StocktakePlanStatus.Completed;
+
         return new StocktakePlanDto(
             plan.Id,
             plan.PlanNo,
@@ -251,9 +256,9 @@ internal sealed class StocktakeUseCases(
                             line.LocationId,
                             line.BatchNo,
                             line.UnitCode,
-                            line.BookQuantity.Value,
+                            masked ? null : line.BookQuantity.Value,
                             line.CountedQuantity?.Value,
-                            line.VarianceQuantity,
+                            masked ? null : line.VarianceQuantity,
                             (byte)line.Status))
                         .ToList()))
                 .ToList());

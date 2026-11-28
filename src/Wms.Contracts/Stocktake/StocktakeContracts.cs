@@ -46,7 +46,7 @@ public sealed record StocktakeLineDto(
     long LocationId,
     string? BatchNo,
     string UnitCode,
-    decimal BookQuantity,
+    decimal? BookQuantity,
     decimal? CountedQuantity,
     decimal? VarianceQuantity,
     byte Status);

@@ -26,8 +26,8 @@ const loading = ref(false);
 const busy = ref(false);
 const result = ref<{ adjustedLines: number; gainQuantity: number; lossQuantity: number } | null>(null);
 
-/** 实盘输入：以行 Id 为键，初值取已盘数或账面数 */
-const counted = reactive<Record<number, number>>({});
+/** 实盘输入：以行 Id 为键，初值取已盘数或账面数（盲盘时账面为空） */
+const counted = reactive<Record<number, number | undefined>>({});
 
 const flatLines = computed(() => {
   if (!plan.value) return [];
@@ -50,7 +50,7 @@ async function load(): Promise<void> {
 
     for (const task of plan.value.tasks) {
       for (const line of task.lines) {
-        counted[line.id] = line.countedQuantity ?? line.bookQuantity;
+        counted[line.id] = line.countedQuantity ?? line.bookQuantity ?? undefined;
       }
     }
   } catch (error) {
@@ -119,9 +119,29 @@ async function doPost(): Promise<void> {
   }
 }
 
-function varianceOf(line: StocktakeLineDto): number {
+function varianceOf(line: StocktakeLineDto): number | null {
   const value = counted[line.id];
-  return (value ?? line.bookQuantity) - line.bookQuantity;
+
+  // 盲盘时账面数为 null，算不出差异 —— 返回 null 让界面显示「——」，
+  // 而不是拿 0 去减（那会凭空造出一个差异）
+  if (value === undefined || line.bookQuantity === null) {
+    return null;
+  }
+
+  return value - line.bookQuantity;
+}
+
+function varianceText(line: StocktakeLineDto): string {
+  const variance = varianceOf(line);
+  return variance === null ? '——' : variance.toFixed(4);
+}
+
+function varianceClass(line: StocktakeLineDto): string {
+  const variance = varianceOf(line);
+
+  if (variance === null) return '';
+
+  return variance > 0 ? 'wms-in' : variance < 0 ? 'wms-out' : 'wms-none';
 }
 
 onMounted(async () => {
@@ -185,7 +205,7 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="账面" width="120" align="right">
           <template #default="{ row }">
-            <span class="wms-num">{{ plan?.blindCount ? '——' : row.line.bookQuantity.toFixed(4) }}</span>
+            <span class="wms-num">{{ row.line.bookQuantity === null ? '——' : row.line.bookQuantity.toFixed(4) }}</span>
           </template>
         </el-table-column>
 
@@ -206,15 +226,8 @@ onMounted(async () => {
 
         <el-table-column label="差异" width="120" align="right">
           <template #default="{ row }">
-            <span
-              class="wms-num"
-              :class="{
-                'wms-in': varianceOf(row.line) > 0,
-                'wms-out': varianceOf(row.line) < 0,
-                'wms-none': varianceOf(row.line) === 0
-              }"
-            >
-              {{ varianceOf(row.line).toFixed(4) }}
+            <span class="wms-num" :class="varianceClass(row.line)">
+              {{ varianceText(row.line) }}
             </span>
           </template>
         </el-table-column>

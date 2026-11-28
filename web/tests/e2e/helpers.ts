@@ -13,15 +13,25 @@ export async function authHeaders(page: Page): Promise<Record<string, string>> {
   return page.evaluate(() => ({ Authorization: `Bearer ${localStorage.getItem('wms.token') ?? ''}` }));
 }
 
-/** 仓库 1 的**可分配**库存：只算「可用(1)」状态的余额行 */
-export async function availableQuantity(page: Page, headers: Record<string, string>): Promise<number> {
+/**
+ * 指定物料在仓库 1 的**可分配**库存：只算「可用(1)」状态的余额行。
+ *
+ * 必须按物料过滤：用例要的是某个具体物料（E2E 里是物料 1），
+ * 把全库所有物料的可用量加在一起会得出"还有 509"这种误导结论，
+ * 于是补货被跳过、建单一发就 422（本项反复踩过）。
+ */
+export async function availableQuantity(
+  page: Page,
+  headers: Record<string, string>,
+  materialId = 1
+): Promise<number> {
   const response = await page.request.get('/api/inventory/balances?warehouseId=1&take=1000', { headers });
-  const rows = (await response.json()) as { status: number; available: number }[];
+  const rows = (await response.json()) as { materialId: number; status: number; available: number }[];
 
-  // 必须过滤状态：balances 接口会返回待检(2)、在途(4) 等行，
-  // 它们的 available 同样按「现存 − 分配 − 冻结」算出来，看着有货却分配不到 ——
-  // 不过滤就会一直以为"还够"，实际一建单就 422（本项实测踩到）。
-  return rows.filter((row) => row.status === 1).reduce((sum, row) => sum + row.available, 0);
+  // 状态同理：待检(2)、在途(4) 的行也有 available 值，但它们分配不到
+  return rows
+    .filter((row) => row.status === 1 && row.materialId === materialId)
+    .reduce((sum, row) => sum + row.available, 0);
 }
 
 /**

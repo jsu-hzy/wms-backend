@@ -31,7 +31,8 @@ export interface StocktakeLineDto {
   locationId: number;
   batchNo: string | null;
   unitCode: string;
-  bookQuantity: number;
+  /** 盲盘未完成时服务端不返回，值为 null。 */
+  bookQuantity: number | null;
   countedQuantity: number | null;
   varianceQuantity: number | null;
   status: number;
