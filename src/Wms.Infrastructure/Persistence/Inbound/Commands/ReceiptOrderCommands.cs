@@ -7,6 +7,7 @@ using Wms.Contracts.Inventory;
 using Wms.Domain.Common;
 using Wms.Domain.Inbound;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
+using Wms.Infrastructure.Persistence.Transactions;
 
 namespace Wms.Infrastructure.Persistence.Inbound.Commands;
 
@@ -20,6 +21,7 @@ namespace Wms.Infrastructure.Persistence.Inbound.Commands;
 internal sealed class ReceiptOrderCommands(
     InboundDbContext db,
     IInboundStockWriter stockWriter,
+    ITransactionCoordinator transactions,
     IValidator<CreateReceiptOrderRequest> createValidator,
     IValidator<ReceiveLineRequest> receiveValidator,
     IValidator<SubmitInspectionRequest> inspectionValidator) : IReceiptOrderCommands
@@ -76,15 +78,14 @@ internal sealed class ReceiptOrderCommands(
             request.ProductionDate,
             request.ExpiryDate);
 
-        // 先让库存域记账，再保存单据：
-        // 库存记账有自己的事务（标签 + 余额 + 流水三者原子）；
-        // 如果反过来先存单据、记账失败，就会出现"单据说收了、库存里没有"的静默不一致。
-        // 当前顺序下最坏情况是"库存有了、单据没存"，重试会命中"标签已存在"而显式报错，
-        // 属于可见故障而不是数据污染。
-        // TODO(M5)：两个上下文共用同一连接串，后续改成共享 DbTransaction，彻底消除这个窗口。
         // 入库存的是「实收 - 当场拒收」：破损、短装这类现场就判定不能收的货，
         // 从来不该进库存。把它们记进库存再靠质检扣掉，"收到过多少"就永远算不清了。
         var stockableQuantity = request.ReceivedQuantity - request.RejectedQuantity;
+
+        // 事务边界提到用例层：库存写入与单据状态必须同生共死。
+        // 旧实现两个上下文各自提交，最坏情况是"库存有了、单据没存"，
+        // 重试还会撞上"标签已存在"；现在由协调器统一提交，任一步失败整体回滚。
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
 
         if (stockableQuantity > 0m)
         {
@@ -106,6 +107,7 @@ internal sealed class ReceiptOrderCommands(
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
     }
 
     public async Task StartInspectionAsync(long id, int lineNumber, CancellationToken cancellationToken)
@@ -137,16 +139,38 @@ internal sealed class ReceiptOrderCommands(
 
         var taskNo = $"PA-{order.ReceiptNo}-{lineNumber}";
 
-        // 幂等：同一行只能有一次上架任务。重复调用说明前端重复提交或操作员连点
+        // 上架数量 = 待检数量（实收 - 拒收）。
+        // B3 会改成 line.PutawayQuantity（只上架合格量），但那必须与"质检回写库存"同批做；
+        // 现在提前改，会让不合格的那部分永远留在暂存位，反而制造新的脏数据。
+        var putawayQuantity = line.ReceivedQuantity.Value - line.RejectedQuantity.Value;
+
+        if (putawayQuantity <= 0m)
+        {
+            throw new DomainException($"第 {lineNumber} 行没有可上架的货。");
+        }
+
+        // B3 之前只允许整行合格上架：部分合格行的合格量还没有从暂存位拆出来，
+        // 这时按"实收 − 拒收"上架会把不合格品一起搬进正式货位。
+        if (line.Status != ReceiptLineStatus.Qualified)
+        {
+            throw new DomainException(
+                $"第 {lineNumber} 行当前为 {line.Status}，只有整行合格才能上架。");
+        }
+
+        // 校验与状态推进必须排在库存写入之前。
+        // 旧实现先提交库存再校验：不合格行会把货移到正式货位之后才抛 422，
+        // 重试时又因为"目标货位 == 当前货位"被拒，这一行就永久卡死。
+        // 这里只在内存里推进状态，未提交；后续任何一步失败都会连状态一起回滚。
+        order.MarkLinePutaway(lineNumber);
+
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
+        // 幂等检查放进事务：并发穿透时由唯一索引兜底，而不是靠"先查一次"
         if (await _db.PutawayTasks.AnyAsync(x => x.TaskNo == taskNo, cancellationToken))
         {
             throw new DomainException($"第 {lineNumber} 行已有上架任务 {taskNo}，不能重复上架。");
         }
 
-        // 上架数量 = 待检数量（实收 - 拒收）；不合格的数量不能上架
-        var putawayQuantity = line.ReceivedQuantity.Value - line.RejectedQuantity.Value;
-
-        // 先动库存（库存域自己的事务），再落任务与单据状态
         var result = await _stockWriter.PutawayAsync(
             new PutawayStockRequest(
                 LabelCode: $"{order.ReceiptNo}-{lineNumber}",
@@ -168,10 +192,8 @@ internal sealed class ReceiptOrderCommands(
         task.Complete(targetLocationId, operatorId: null, DateTime.Now);
         _db.PutawayTasks.Add(task);
 
-        // 行状态推进到「已上架」；全部行终结时聚合会自动把单据置为已完成
-        order.MarkLinePutaway(lineNumber);
-
         await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
     }
 
     public async Task CancelAsync(long id, CancellationToken cancellationToken)

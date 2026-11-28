@@ -31,6 +31,9 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 var connectionString = builder.Configuration.GetConnectionString("WmsDb")
     ?? throw new InvalidOperationException("缺少连接串 ConnectionStrings:WmsDb，请检查 appsettings.json。");
 
+// 事务协调：同库多上下文共享一个事务，必须在各域注册之前
+builder.Services.AddTransactionCoordination();
+
 builder.Services.AddMasterDataPersistence(connectionString);
 builder.Services.AddIdentityPersistence(connectionString);
 builder.Services.AddInboundPersistence(connectionString);

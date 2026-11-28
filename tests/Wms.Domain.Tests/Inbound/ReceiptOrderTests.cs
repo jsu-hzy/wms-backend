@@ -116,7 +116,14 @@ public sealed class ReceiptOrderTests
             order.SubmitInspection(1, Quantity.Of(70m), Quantity.Of(5m)));
 
         order.SubmitInspection(1, Quantity.Of(75m), Quantity.Of(5m));
-        Assert.Equal(ReceiptLineStatus.Unqualified, order.GetLine(1).Status);
+
+        // 75 合格 + 5 不合格：整行不能再二选一，
+        // 必须能同时表达"还有 75 要上架"和"5 要退"，否则上架环节必然错一边
+        var line = order.GetLine(1);
+        Assert.Equal(ReceiptLineStatus.PartiallyQualified, line.Status);
+        Assert.Equal(75m, line.QualifiedQuantity.Value);
+        Assert.Equal(5m, line.UnqualifiedQuantity.Value);
+        Assert.Equal(75m, line.PutawayQuantity.Value);
     }
 
     [Fact]

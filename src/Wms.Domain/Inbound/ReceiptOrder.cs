@@ -145,6 +145,10 @@ public sealed class ReceiptOrder : AuditedEntity
         {
             Status = ReceiptOrderStatus.Received;
         }
+
+        // 全部行都是「全拒收」时，这张单已经没有后续动作了：
+        // 不在这里收口，它会永远停在「已收货」，看板上一直挂着一条"待处理"。
+        TryComplete();
     }
 
     /// <summary>开始质检：把指定行从「已收」推进到「质检中」。</summary>
@@ -190,7 +194,7 @@ public sealed class ReceiptOrder : AuditedEntity
         Status = ReceiptOrderStatus.Cancelled;
     }
 
-    /// <summary>全部行都已终结（上架或判不合格）时，单据才算完成。</summary>
+    /// <summary>全部行都已终结（上架、判不合格或全拒收）时，单据才算完成。</summary>
     private void TryComplete()
     {
         if (_lines.Count > 0 && _lines.All(x => x.IsFinal))

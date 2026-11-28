@@ -23,6 +23,12 @@ public sealed class InboundDbContext(DbContextOptions<InboundDbContext> options)
     /// <summary>收货单行。</summary>
     public DbSet<ReceiptOrderLine> ReceiptOrderLines => Set<ReceiptOrderLine>();
 
+    /// <summary>质检单（IQC）。</summary>
+    public DbSet<InspectionOrder> InspectionOrders => Set<InspectionOrder>();
+
+    /// <summary>拒收单。</summary>
+    public DbSet<RejectOrder> RejectOrders => Set<RejectOrder>();
+
     /// <summary>上架任务。</summary>
     public DbSet<PutawayTask> PutawayTasks => Set<PutawayTask>();
 
@@ -32,6 +38,8 @@ public sealed class InboundDbContext(DbContextOptions<InboundDbContext> options)
 
         modelBuilder.ApplyConfiguration(new ReceiptOrderConfiguration());
         modelBuilder.ApplyConfiguration(new ReceiptOrderLineConfiguration());
+        modelBuilder.ApplyConfiguration(new InspectionOrderConfiguration());
+        modelBuilder.ApplyConfiguration(new RejectOrderConfiguration());
         modelBuilder.ApplyConfiguration(new PutawayTaskConfiguration());
     }
 }

@@ -5,6 +5,7 @@ using Wms.Domain.Common;
 using Wms.Domain.Inventory;
 using Wms.Domain.MasterData;
 using Wms.Infrastructure.Persistence.MasterData;
+using Wms.Infrastructure.Persistence.Transactions;
 
 namespace Wms.Infrastructure.Persistence.Inventory;
 
@@ -28,7 +29,8 @@ namespace Wms.Infrastructure.Persistence.Inventory;
 /// </summary>
 internal sealed class InboundStockWriter(
     InventoryDbContext inventoryDb,
-    MasterDataDbContext masterDataDb) : IInboundStockWriter
+    MasterDataDbContext masterDataDb,
+    ITransactionCoordinator transactions) : IInboundStockWriter
 {
     /// <summary>流水来源类型：1 = 收货单。</summary>
     private const byte SourceTypeReceipt = 1;
@@ -67,16 +69,49 @@ internal sealed class InboundStockWriter(
         var status = material.IsInspectionExempt ? InventoryStatus.Available : InventoryStatus.Inspection;
         var quantity = Quantity.Of(request.Quantity);
 
-        // 关键坑：连接串上配了 EnableRetryOnFailure，它属于"重试执行策略"。
-        // 重试策略不允许用户自己开事务（重试时事务已经开过，状态无法还原），
-        // 会直接抛：The configured execution strategy ... does not support user-initiated transactions。
-        // 正确做法是把整段操作交给执行策略包裹，让它作为一个可重试单元统一提交/回滚。
+        // 有环境事务时加入它，提交权交给调用方：
+        // 这样"库存已提交、单据保存失败"的窗口被彻底消掉
+        if (transactions.HasActiveTransaction)
+        {
+            await transactions.EnlistAsync(inventoryDb, cancellationToken);
+
+            var enrolled = await InsertStockAsync(request, labelCode, slot, status, quantity, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+
+            return enrolled;
+        }
+
+        // 没有环境事务时保持原有行为：自己开、自己提交。
+        // 后台任务、单域调用、测试仍然可以直接用，不必先造一个外层事务。
         var strategy = inventoryDb.Database.CreateExecutionStrategy();
 
         return await strategy.ExecuteAsync(async () =>
         {
-        await using var transactionScope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+            await using var transactionScope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
 
+            var result = await InsertStockAsync(request, labelCode, slot, status, quantity, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await transactionScope.CommitAsync(cancellationToken);
+
+            return result;
+        });
+    }
+
+    /// <summary>
+    /// 收货入库的核心写入：标签 → 余额 → 流水。
+    ///
+    /// 不含事务控制：由调用方的环境事务、或外层自建事务决定边界。
+    /// 中间那次 SaveChanges 是必要的（余额与流水要引用标签自增 Id），
+    /// 但它只是把语句发给当前事务，并未提交，失败仍可整体回滚。
+    /// </summary>
+    private async Task<ReceiveInResult> InsertStockAsync(
+        ReceiveInRequest request,
+        string labelCode,
+        ReceivingSlot slot,
+        InventoryStatus status,
+        Quantity quantity,
+        CancellationToken cancellationToken)
+    {
         var label = Label.Create(
             labelCode,
             request.MaterialId,
@@ -135,11 +170,7 @@ internal sealed class InboundStockWriter(
             batchNo: request.BatchNo,
             sourceLineNo: request.SourceLineNo));
 
-        await inventoryDb.SaveChangesAsync(cancellationToken);
-        await transactionScope.CommitAsync(cancellationToken);
-
         return new ReceiveInResult(label.Id, balance.Id, balance.OnHand.Value, (byte)status);
-        });
     }
 
     public async Task<PutawayStockResult> PutawayAsync(PutawayStockRequest request, CancellationToken cancellationToken)
@@ -158,12 +189,40 @@ internal sealed class InboundStockWriter(
 
         var target = await ResolveLocationAsync(request.ToLocationId, cancellationToken);
 
+        if (transactions.HasActiveTransaction)
+        {
+            await transactions.EnlistAsync(inventoryDb, cancellationToken);
+
+            var enrolled = await MoveToStorageAsync(request, label, target, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+
+            return enrolled;
+        }
+
         var strategy = inventoryDb.Database.CreateExecutionStrategy();
 
         return await strategy.ExecuteAsync(async () =>
         {
             await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
 
+            var result = await MoveToStorageAsync(request, label, target, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+
+            return result;
+        });
+    }
+
+    /// <summary>
+    /// 上架的核心写入：源余额扣减 → 目标余额增加 → 两条流水。
+    /// 同样不含事务控制，由外层决定边界。
+    /// </summary>
+    private async Task<PutawayStockResult> MoveToStorageAsync(
+        PutawayStockRequest request,
+        Label label,
+        ReceivingSlot target,
+        CancellationToken cancellationToken)
+    {
             // 源余额：这一托货当前在哪、有多少，由库存域自己判断 ——
             // 入库域不该关心"货在哪个暂存位"，那是库存的位置信息
             // 不能用 OrderByDescending(x => x.OnHand.Value)：Quantity 是值对象 + 值转换器，
@@ -173,7 +232,7 @@ internal sealed class InboundStockWriter(
                 .Where(x => x.LabelId == label.Id)
                 .OrderByDescending(x => x.Id)
                 .FirstOrDefaultAsync(cancellationToken)
-                ?? throw new DomainException($"标签 {labelCode} 没有任何库存记录，无法上架。");
+                ?? throw new DomainException($"标签 {label.LabelCode} 没有任何库存记录，无法上架。");
 
             if (fromBalance.LocationId == request.ToLocationId)
             {
@@ -247,16 +306,12 @@ internal sealed class InboundStockWriter(
                 sourceLineNo: request.SourceLineNo,
                 remark: "上架移入正式货位"));
 
-            await inventoryDb.SaveChangesAsync(cancellationToken);
-            await scope.CommitAsync(cancellationToken);
-
             return new PutawayStockResult(
                 label.Id,
                 fromBalance.LocationId,
                 fromBalance.Id,
                 toBalance.Id,
                 toBalance.OnHand.Value);
-        });
     }
 
     /// <summary>按货位 Id 反查它所属的仓库与库区（目标货位需要现查）。</summary>

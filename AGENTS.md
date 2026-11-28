@@ -99,6 +99,7 @@ IStocktakeStockWriter  // 盘点域用
 | 日志 | Serilog | 内置 ILogger 裸用 | 要按 `OrderNo` 检索 |
 | 认证 | JWT + RBAC 权限点 | Session / Cookie | 前后端分离 + 移动端 |
 | 缓存 | Redis（仅字典/单号/分布式锁） | Redis 锁保护库存事务 | 库存一致性交给数据库 |
+| 事务 | 同库共享 `DbTransaction`（`TransactionCoordinator`） | `EnableRetryOnFailure` + 显式事务 | **EF 的重试策略与用户发起的事务不兼容**：`SaveChanges` 检测到 `CurrentTransaction` 会直接抛 `does not support user-initiated transactions`。二者只能取一，本项目取事务原子性 |
 | 前端 | Vue 3 + Element Plus | React / Blazor | 作者已有 Vue 基础 |
 
 ---

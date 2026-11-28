@@ -39,6 +39,18 @@ public sealed class ReceiptOrderLine
     /// <summary>拒收数量（现场就看出破损/短装，不进质检）。</summary>
     public Quantity RejectedQuantity { get; private set; }
 
+    /// <summary>
+    /// 质检合格数量。质检前为 0。
+    ///
+    /// 为什么要单独落两个数量，而不是只留一个状态？
+    /// 上架数量、拒收单数量、单据完成判断都要读具体数量，
+    /// 只凭状态（合格/不合格）推不出"上架多少、退多少"。
+    /// </summary>
+    public Quantity QualifiedQuantity { get; private set; }
+
+    /// <summary>质检不合格数量。质检前为 0。</summary>
+    public Quantity UnqualifiedQuantity { get; private set; }
+
     /// <summary>批次号。管批次的物料收货时必须给。</summary>
     public string? BatchNo { get; private set; }
 
@@ -127,13 +139,25 @@ public sealed class ReceiptOrderLine
             throw new DomainException("实收与拒收数量不能同时为 0，至少要记录收到了多少。");
         }
 
-        // 与数据库 CK_ReceiptOrderLine_NotExceed 同一条红线（1.5 倍），但在领域层先拦：
-        // 数据库报的错是一串约束名，现场看不懂；这里的提示能直接告诉点数的人哪一步错了
-        var upperBound = Quantity.Of(ExpectedQuantity.Value * 1.5m);
-        if (receivedQuantity + rejectedQuantity > upperBound)
+        // 拒收不能大于实收：只到了 5 件却说拒收 6 件，说明点数录错了。
+        // 更重要的是，放过去会让「待检量 = 实收 − 拒收」变成负数，
+        // 之后质检的"合格 + 不合格 = 待检量"永远凑不平，整行卡死到不了终态。
+        if (rejectedQuantity > receivedQuantity)
         {
             throw new DomainException(
-                $"实收 + 拒收（{(receivedQuantity + rejectedQuantity).Value}）超过应收（{ExpectedQuantity.Value}）的 1.5 倍，疑似录错数量。");
+                $"拒收数量（{rejectedQuantity.Value}）不能超过实收数量（{receivedQuantity.Value}）。");
+        }
+
+        // 超收上限 1.5 倍只比「实收」。
+        // 实收是到货清点总数，拒收是其中的一部分 —— 旧规则把两者相加再比，
+        // 等于把拒收算了两次，导致「应收 10、到货 10、全部拒收」这种正常场景被判成超收，
+        // 单据从此卡在无法质检也无法完成的状态。
+        // 与数据库 CK_ReceiptOrderLine_NotExceed 保持同一条口径。
+        var upperBound = Quantity.Of(ExpectedQuantity.Value * 1.5m);
+        if (receivedQuantity > upperBound)
+        {
+            throw new DomainException(
+                $"实收（{receivedQuantity.Value}）超过应收（{ExpectedQuantity.Value}）的 1.5 倍，疑似录错数量。");
         }
 
         if (productionDate.HasValue && expiryDate.HasValue && expiryDate.Value <= productionDate.Value)
@@ -147,7 +171,13 @@ public sealed class ReceiptOrderLine
         BatchNo = string.IsNullOrWhiteSpace(batchNo) ? null : batchNo.Trim();
         ProductionDate = productionDate;
         ExpiryDate = expiryDate;
-        Status = ReceiptLineStatus.Received;
+
+        // 实收全被拒收（或实收就是 0）时，这一行没有任何可检、可上架的货。
+        // 必须直接进「全拒收」终态：否则它会停在「已收」，既进不了质检也上不了架，
+        // 单据就永远等不到一个已经不可能再变的行。
+        Status = PendingInspectionQuantity.IsZero
+            ? ReceiptLineStatus.Rejected
+            : ReceiptLineStatus.Received;
     }
 
     /// <summary>开始质检。</summary>
@@ -173,29 +203,73 @@ public sealed class ReceiptOrderLine
             throw new DomainException("合格与不合格数量不能为负数。");
         }
 
-        var inspected = ReceivedQuantity - RejectedQuantity;
+        var inspected = PendingInspectionQuantity;
+
+        // 全拒收的行没有可检的货，走到这里说明调用顺序错了，直接拒绝
+        if (inspected.IsZero)
+        {
+            throw new DomainException(
+                $"第 {LineNumber} 行实收已全部拒收，没有可检验的数量。");
+        }
+
         if (qualifiedQuantity + unqualifiedQuantity != inspected)
         {
             throw new DomainException(
                 $"合格({qualifiedQuantity.Value}) + 不合格({unqualifiedQuantity.Value}) 必须等于待检数量({inspected.Value})，差额无法追溯。");
         }
 
+        QualifiedQuantity = qualifiedQuantity;
+        UnqualifiedQuantity = unqualifiedQuantity;
+
+        // 状态由数量推导，三种情况必须分开：
+        // 全合格 → 可整行上架；全不合格 → 只能退运；部分合格 → 上架合格的那部分，剩余走拒收。
+        // 写成一个三元表达式会丢掉「部分合格」，而那正是最常见的现场情况。
         Status = unqualifiedQuantity.IsZero
             ? ReceiptLineStatus.Qualified
-            : ReceiptLineStatus.Unqualified;
+            : qualifiedQuantity.IsZero
+                ? ReceiptLineStatus.Unqualified
+                : ReceiptLineStatus.PartiallyQualified;
     }
 
     /// <summary>
-    /// 标记已上架。只允许合格行上架 —— 不合格的货上架等于把不良品混进可用库存。
+    /// 标记已上架。
+    ///
+    /// 允许「合格」与「部分合格」两种状态进入：
+    /// 部分合格的行只上架合格的那部分（数量由 <see cref="PutawayQuantity"/> 给出），
+    /// 不合格部分必须已经在质检环节转成拒收单 —— 所以到这里仍可视为"该上架的已经上架"。
+    /// 全不合格与全拒收不允许上架：那等于把不良品混进可用库存。
     /// </summary>
     public void MarkPutaway()
     {
-        EnsureStatus(ReceiptLineStatus.Qualified, "上架");
+        if (Status is not (ReceiptLineStatus.Qualified or ReceiptLineStatus.PartiallyQualified))
+        {
+            throw new DomainException(
+                $"第 {LineNumber} 行当前状态为 {Status}，只有合格或部分合格才能上架；" +
+                "不合格与全拒收请走拒收流程。");
+        }
+
         Status = ReceiptLineStatus.Putaway;
     }
 
-    /// <summary>该行是否已经走完流程（不会再变）。</summary>
-    public bool IsFinal => Status is ReceiptLineStatus.Putaway or ReceiptLineStatus.Unqualified;
+    /// <summary>待检数量 = 实收 − 拒收。点收后即为该行真正能进质检的货量。</summary>
+    public Quantity PendingInspectionQuantity => ReceivedQuantity - RejectedQuantity;
+
+    /// <summary>
+    /// 可上架数量 = 合格数量。
+    ///
+    /// 上架动作必须读这个值，而不是「实收 − 拒收」——
+    /// 后者会把不合格的货一起算进可用库存，正是"账上有、货不能用"的根源。
+    /// </summary>
+    public Quantity PutawayQuantity => QualifiedQuantity;
+
+    /// <summary>
+    /// 该行是否已经走完流程（不会再变）。
+    /// 全拒收也算终态：它没有可检的货，不该拖住单据完成。
+    /// </summary>
+    public bool IsFinal =>
+        Status is ReceiptLineStatus.Putaway
+            or ReceiptLineStatus.Unqualified
+            or ReceiptLineStatus.Rejected;
 
     /// <summary>
     /// 状态白名单校验集中在一处：提示语格式统一，改一处全生效。

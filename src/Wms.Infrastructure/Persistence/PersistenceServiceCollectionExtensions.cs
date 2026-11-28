@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Wms.Application.Common;
 using Wms.Application.Identity;
 using Wms.Application.Inbound;
 using Wms.Application.Inventory;
@@ -22,6 +23,8 @@ using Wms.Infrastructure.Persistence.Interceptors;
 using Wms.Infrastructure.Persistence.MasterData;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
 using Wms.Infrastructure.Persistence.MasterData.Queries;
+using Wms.Infrastructure.Persistence.Numbering;
+using Wms.Infrastructure.Persistence.Transactions;
 using Wms.Infrastructure.Security;
 
 namespace Wms.Infrastructure.Persistence;
@@ -41,6 +44,20 @@ namespace Wms.Infrastructure.Persistence;
 public static class PersistenceServiceCollectionExtensions
 {
     /// <summary>
+    /// 请求级事务协调：让同库的多个 DbContext 共用一个事务。
+    ///
+    /// 必须在任何域的持久化注册**之前**调用一次，并且只调用一次。
+    /// 它不依赖具体 DbContext，只依赖"谁来开启事务"，
+    /// 所以放在这里而不是塞进某个域 —— 否则会出现"入库域注册的事务协调器
+    /// 却被出库域解析不到"这种隐式耦合。
+    /// </summary>
+    public static IServiceCollection AddTransactionCoordination(this IServiceCollection services)
+    {
+        services.TryAddScoped<ITransactionCoordinator, TransactionCoordinator>();
+        return services;
+    }
+
+    /// <summary>
     /// 注册主数据域的持久化。后续每个域各有一个 DbContext 注册方法，
     /// 保持"一个域一处注册"，避免将来出现一个 3000 行的巨型注册方法。
     /// </summary>
@@ -59,7 +76,12 @@ public static class PersistenceServiceCollectionExtensions
                 // 迁移历史表独立命名，和后续其它域的上下文区分开
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_MasterData");
                 // 瞬时故障重试：网络抖动、SQL Server 重启时自动重试，避免整单失败
-                sql.EnableRetryOnFailure(maxRetryCount: 3);
+                // 不启用 EnableRetryOnFailure：
+                // EF 的重试策略与"用户发起的事务"不能共存 —— SaveChanges 一旦检测到
+                // CurrentTransaction 不为空就直接抛 InvalidOperationException。
+                // 本项目改造后写路径统一由 TransactionCoordinator 开显式事务，
+                // 保留重试只会让每次写库都炸，所以这里显式不启用。
+                // 代价：瞬时故障不再自动重试，由上层按业务错误处理并重试整个请求。
             });
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
@@ -73,6 +95,10 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IPartnerQueries, PartnerQueries>();
         services.AddScoped<IEmployeeQueries, EmployeeQueries>();
         services.AddScoped<IUnitConversionQueries, UnitConversionQueries>();
+
+        // 单号生成：NumberingRule 表属于主数据域，取号实现也放这里，
+        // 其它域只依赖 INumberGenerator 接口（Application/Common）
+        services.AddScoped<INumberGenerator, NumberGenerator>();
 
         // 写用例：实现留在基础设施层，Application 只留接口
         services.AddScoped<IMaterialCommands, MaterialCommands>();
@@ -103,7 +129,12 @@ public static class PersistenceServiceCollectionExtensions
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_Identity");
-                sql.EnableRetryOnFailure(maxRetryCount: 3);
+                // 不启用 EnableRetryOnFailure：
+                // EF 的重试策略与"用户发起的事务"不能共存 —— SaveChanges 一旦检测到
+                // CurrentTransaction 不为空就直接抛 InvalidOperationException。
+                // 本项目改造后写路径统一由 TransactionCoordinator 开显式事务，
+                // 保留重试只会让每次写库都炸，所以这里显式不启用。
+                // 代价：瞬时故障不再自动重试，由上层按业务错误处理并重试整个请求。
             });
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
@@ -132,7 +163,12 @@ public static class PersistenceServiceCollectionExtensions
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_Inbound");
-                sql.EnableRetryOnFailure(maxRetryCount: 3);
+                // 不启用 EnableRetryOnFailure：
+                // EF 的重试策略与"用户发起的事务"不能共存 —— SaveChanges 一旦检测到
+                // CurrentTransaction 不为空就直接抛 InvalidOperationException。
+                // 本项目改造后写路径统一由 TransactionCoordinator 开显式事务，
+                // 保留重试只会让每次写库都炸，所以这里显式不启用。
+                // 代价：瞬时故障不再自动重试，由上层按业务错误处理并重试整个请求。
             });
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
@@ -159,7 +195,12 @@ public static class PersistenceServiceCollectionExtensions
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_Inventory");
-                sql.EnableRetryOnFailure(maxRetryCount: 3);
+                // 不启用 EnableRetryOnFailure：
+                // EF 的重试策略与"用户发起的事务"不能共存 —— SaveChanges 一旦检测到
+                // CurrentTransaction 不为空就直接抛 InvalidOperationException。
+                // 本项目改造后写路径统一由 TransactionCoordinator 开显式事务，
+                // 保留重试只会让每次写库都炸，所以这里显式不启用。
+                // 代价：瞬时故障不再自动重试，由上层按业务错误处理并重试整个请求。
             });
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
@@ -199,7 +240,12 @@ public static class PersistenceServiceCollectionExtensions
             options.UseSqlServer(connectionString, sql =>
             {
                 sql.MigrationsHistoryTable("__EFMigrationsHistory_Outbound");
-                sql.EnableRetryOnFailure(maxRetryCount: 3);
+                // 不启用 EnableRetryOnFailure：
+                // EF 的重试策略与"用户发起的事务"不能共存 —— SaveChanges 一旦检测到
+                // CurrentTransaction 不为空就直接抛 InvalidOperationException。
+                // 本项目改造后写路径统一由 TransactionCoordinator 开显式事务，
+                // 保留重试只会让每次写库都炸，所以这里显式不启用。
+                // 代价：瞬时故障不再自动重试，由上层按业务错误处理并重试整个请求。
             });
         });
 

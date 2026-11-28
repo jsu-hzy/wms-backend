@@ -41,6 +41,18 @@ internal sealed class ReceiptOrderLineConfiguration : IEntityTypeConfiguration<R
             .HasPrecision(QuantityConverter.Precision, QuantityConverter.Scale)
             .IsRequired();
 
+        // 质检结论的数量拆分。以前只有整行状态（合格/不合格），
+        // 部分合格时无法表达"上架 8、退 2"，上架环节只能二选一，必然错一边。
+        builder.Property(x => x.QualifiedQuantity)
+            .HasConversion(QuantityConverter.Instance)
+            .HasPrecision(QuantityConverter.Precision, QuantityConverter.Scale)
+            .IsRequired();
+
+        builder.Property(x => x.UnqualifiedQuantity)
+            .HasConversion(QuantityConverter.Instance)
+            .HasPrecision(QuantityConverter.Precision, QuantityConverter.Scale)
+            .IsRequired();
+
         builder.Property(x => x.BatchNo).HasMaxLength(50);
         builder.Property(x => x.ProductionDate).HasColumnType("date");
         builder.Property(x => x.ExpiryDate).HasColumnType("date");
