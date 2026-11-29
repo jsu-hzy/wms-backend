@@ -136,6 +136,24 @@ public sealed class StocktakeLine
         Status = StocktakeLineStatus.Counted;
     }
 
+    /// <summary>复盘：第二人复核实盘数，差异行过账前留痕。</summary>
+    public void Recheck(Quantity rechecked, long? recheckedBy, DateTime recheckedAt)
+    {
+        if (CountedQuantity is null)
+        {
+            throw new DomainException("还没有实盘数的行不能复盘。");
+        }
+
+        if (rechecked.IsNegative)
+        {
+            throw new DomainException("复盘数量不能为负。");
+        }
+
+        RecheckQuantity = rechecked;
+        RecheckedBy = recheckedBy;
+        RecheckedAt = recheckedAt;
+    }
+
     /// <summary>标记已过账（库存已按实盘数调整）。</summary>
     public void MarkPosted()
     {

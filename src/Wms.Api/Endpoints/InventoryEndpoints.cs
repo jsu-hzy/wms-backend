@@ -94,6 +94,29 @@ public static class InventoryEndpoints
             })
             .WithSummary("录入某行实盘数量");
 
+        group.MapPost("/stocktake/plans/{id:long}/lines", async (
+                long id,
+                AddStocktakeLineRequest request,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+            {
+                var lineId = await useCases.AddUnbookedLineAsync(id, request, cancellationToken);
+                return Results.Created($"/api/inventory/stocktake/plans/{id}/lines/{lineId}", new { id = lineId });
+            })
+            .WithSummary("录入账外货：盘到了系统账面没有的货");
+
+        group.MapPost("/stocktake/plans/{id:long}/lines/{lineId:long}/recheck", async (
+                long id,
+                long lineId,
+                RecheckRequest request,
+                IStocktakeUseCases useCases,
+                CancellationToken cancellationToken) =>
+            {
+                await useCases.RecheckAsync(id, lineId, request, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("复盘差异行：第二人复核实盘数");
+
         group.MapPost("/stocktake/plans/{id:long}/post", async (
                 long id,
                 IStocktakeUseCases useCases,

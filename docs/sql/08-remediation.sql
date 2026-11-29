@@ -126,6 +126,16 @@ GO
 PRINT N'08-remediation.sql 执行完成：D2/D3/D4 已就绪。';
 GO
 
+/* ── D5. 库区盘点冻结标记 ───────────────────────────────────────────────────
+   盘点期间禁止该库区收发货：标记放在库区上，库存域写入前读它判断。
+   -------------------------------------------------------------------------- */
+IF COL_LENGTH('dbo.Zone', 'IsCounting') IS NULL
+BEGIN
+    ALTER TABLE dbo.Zone
+        ADD IsCounting bit NOT NULL CONSTRAINT DF_Zone_IsCounting DEFAULT(0);
+END
+GO
+
 /* ── D8. 写动作幂等键 ───────────────────────────────────────────────────────
    键 = (Action, SourceNo, SourceLineNo)。同键重复请求直接返回上次结果，
    不重复扣减也不重复生成单据。结果 JSON 留在这里，调用方不必反查多张表。

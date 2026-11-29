@@ -27,6 +27,9 @@ public sealed class Zone : AuditedEntity
     /// <summary>是否启用。</summary>
     public bool IsActive { get; private set; } = true;
 
+    /// <summary>是否正在盘点：盘点期间禁止收货与发货。</summary>
+    public bool IsCounting { get; private set; }
+
     /// <summary>导航属性：所属仓库。</summary>
     public Warehouse? Warehouse { get; private set; }
 
@@ -88,6 +91,12 @@ public sealed class Zone : AuditedEntity
 
     /// <summary>重新启用。</summary>
     public void Activate() => IsActive = true;
+
+    /// <summary>开始盘点：锁住该库区的出入库。</summary>
+    public void StartCounting() => IsCounting = true;
+
+    /// <summary>结束盘点：解除出入库锁。</summary>
+    public void FinishCounting() => IsCounting = false;
 
     private static void EnsureText(string value, string fieldName, int maxLength)
     {

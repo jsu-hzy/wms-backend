@@ -3,7 +3,9 @@ using Wms.Application.Inventory;
 using Wms.Application.Stocktake;
 using Wms.Contracts.Stocktake;
 using Wms.Domain.Common;
+using Wms.Domain.Inventory;
 using Wms.Domain.Stocktake;
+using Wms.Infrastructure.Persistence.MasterData;
 
 namespace Wms.Infrastructure.Persistence.Inventory;
 
@@ -19,9 +21,11 @@ namespace Wms.Infrastructure.Persistence.Inventory;
 /// </summary>
 internal sealed class StocktakeUseCases(
     InventoryDbContext db,
+    MasterDataDbContext masterData,
     IStocktakeStockWriter stockWriter) : IStocktakeUseCases
 {
     private readonly InventoryDbContext _db = db;
+    private readonly MasterDataDbContext _masterData = masterData;
     private readonly IStocktakeStockWriter _stockWriter = stockWriter;
 
     public async Task<long> CreatePlanAsync(CreateStocktakePlanRequest request, CancellationToken cancellationToken)
@@ -110,7 +114,97 @@ internal sealed class StocktakeUseCases(
         var plan = await LoadAsync(planId, cancellationToken);
 
         plan.Start(DateTime.Now);
+
+        // 静态盘点：锁住参与盘点的库区，避免"边盘边动"让快照失真
+        if (plan.StocktakeMode == StocktakeMode.Static)
+        {
+            await SetZoneCountingAsync(plan, counting: true, cancellationToken);
+        }
+
+        await WriteSnapshotAsync(plan, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task SetZoneCountingAsync(
+        StocktakePlan plan,
+        bool counting,
+        CancellationToken cancellationToken)
+    {
+        var zoneIds = plan.Tasks.Select(task => task.ZoneId).Distinct().ToList();
+
+        if (zoneIds.Count == 0)
+        {
+            return;
+        }
+
+        var zones = await _masterData.Zones
+            .Where(zone => zoneIds.Contains(zone.Id))
+            .ToListAsync(cancellationToken);
+
+        foreach (var zone in zones)
+        {
+            if (counting)
+            {
+                zone.StartCounting();
+            }
+            else
+            {
+                zone.FinishCounting();
+            }
+        }
+
+        await _masterData.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task WriteSnapshotAsync(StocktakePlan plan, CancellationToken cancellationToken)
+    {
+        var zoneIds = plan.Tasks.Select(task => task.ZoneId).Distinct().ToList();
+        var date = DateOnly.FromDateTime(DateTime.Now);
+
+        // Quantity 是值对象，Sum(x => x.OnHand.Value) 翻译不成 SQL；
+        // 先取回余额行再在内存里聚合，快照本来就是低频操作。
+        var balances = await _db.Balances
+            .AsNoTracking()
+            .Where(x => x.WarehouseId == plan.WarehouseId && zoneIds.Contains(x.ZoneId))
+            .ToListAsync(cancellationToken);
+
+        var rows = balances
+            .GroupBy(x => new { x.MaterialId, x.WarehouseId })
+            .Select(g => new
+            {
+                g.Key.MaterialId,
+                g.Key.WarehouseId,
+                OnHand = g.Sum(x => x.OnHand.Value),
+                Allocated = g.Sum(x => x.Allocated.Value),
+                Frozen = g.Sum(x => x.Frozen.Value)
+            })
+            .ToList();
+
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        var existingKeys = await _db.InventorySnapshots
+            .AsNoTracking()
+            .Where(x => x.SnapshotDate == date && x.WarehouseId == plan.WarehouseId)
+            .Select(x => x.MaterialId)
+            .ToListAsync(cancellationToken);
+
+        var existing = existingKeys.ToHashSet();
+        var now = DateTime.Now;
+
+        foreach (var row in rows.Where(x => !existing.Contains(x.MaterialId)))
+        {
+            _db.InventorySnapshots.Add(InventorySnapshot.Create(
+                date,
+                row.MaterialId,
+                row.WarehouseId,
+                row.OnHand,
+                row.Allocated,
+                row.Frozen,
+                now));
+        }
     }
 
     public async Task RecordCountAsync(long planId, RecordCountRequest request, CancellationToken cancellationToken)
@@ -130,6 +224,74 @@ internal sealed class StocktakeUseCases(
         {
             plan.Start(DateTime.Now);
         }
+
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<long> AddUnbookedLineAsync(
+        long planId,
+        AddStocktakeLineRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.CountedQuantity < 0m)
+        {
+            throw new DomainException("账外货实盘数量不能为负。");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.UnitCode))
+        {
+            throw new DomainException("账外货必须指定单位。");
+        }
+
+        var zoneId = await _masterData.Locations
+            .AsNoTracking()
+            .Where(x => x.Id == request.LocationId)
+            .Select(x => (long?)x.ZoneId)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new DomainException($"货位 {request.LocationId} 不存在，无法录入账外货。");
+
+        var plan = await LoadAsync(planId, cancellationToken);
+
+        if (plan.Status is not (StocktakePlanStatus.Created or StocktakePlanStatus.InProgress))
+        {
+            throw new DomainException($"计划当前为 {plan.Status}，不能再录入账外货。");
+        }
+
+        var task = plan.Tasks.FirstOrDefault(x => x.ZoneId == zoneId)
+            ?? plan.AddTask($"ST{plan.PlanNo}-{zoneId}", zoneId);
+
+        var now = DateTime.Now;
+        var line = task.AddLine(
+            balanceId: null,
+            labelId: null,
+            materialId: request.MaterialId,
+            locationId: request.LocationId,
+            unitCode: request.UnitCode.Trim(),
+            batchNo: request.BatchNo,
+            bookQuantity: Quantity.Of(0m),
+            snapshotAt: now);
+
+        line.RecordCount(Quantity.Of(request.CountedQuantity), countedBy: null, countedAt: now);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return line.Id;
+    }
+
+    public async Task RecheckAsync(
+        long planId,
+        long lineId,
+        RecheckRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.RecheckQuantity < 0m)
+        {
+            throw new DomainException("复盘数量不能为负。");
+        }
+
+        var plan = await LoadAsync(planId, cancellationToken);
+        var line = plan.GetLine(lineId);
+
+        line.Recheck(Quantity.Of(request.RecheckQuantity), request.OperatorId, DateTime.Now);
 
         await _db.SaveChangesAsync(cancellationToken);
     }
@@ -173,6 +335,12 @@ internal sealed class StocktakeUseCases(
         }
 
         plan.Complete(DateTime.Now);
+
+        if (plan.StocktakeMode == StocktakeMode.Static)
+        {
+            await SetZoneCountingAsync(plan, counting: false, cancellationToken);
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
 
         return new StocktakePostResultDto(plan.PlanNo, result.AdjustedLines, result.GainQuantity, result.LossQuantity);

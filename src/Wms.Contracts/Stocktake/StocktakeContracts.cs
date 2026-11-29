@@ -28,6 +28,26 @@ public sealed record RecordCountRequest(
     decimal CountedQuantity,
     long? OperatorId = null);
 
+/// <summary>
+/// 录入账外货：盘出了系统账面没有的货。
+/// </summary>
+/// <param name="MaterialId">物料。</param>
+/// <param name="LocationId">实际货位。</param>
+/// <param name="UnitCode">单位。</param>
+/// <param name="CountedQuantity">实盘数量。</param>
+/// <param name="BatchNo">批次。</param>
+public sealed record AddStocktakeLineRequest(
+    long MaterialId,
+    long LocationId,
+    string UnitCode,
+    decimal CountedQuantity,
+    string? BatchNo = null);
+
+/// <summary>复盘请求：第二人复核某行实盘数。</summary>
+/// <param name="RecheckQuantity">复核数量。</param>
+/// <param name="OperatorId">复核人员工 Id。</param>
+public sealed record RecheckRequest(decimal RecheckQuantity, long? OperatorId = null);
+
 /// <summary>盘点行对外形状。</summary>
 /// <param name="Id">行 Id。</param>
 /// <param name="BalanceId">余额 Id。</param>

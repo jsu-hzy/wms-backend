@@ -28,6 +28,7 @@ internal sealed class ZoneConfiguration : IEntityTypeConfiguration<Zone>
             .IsRequired();
 
         builder.Property(x => x.IsActive).IsRequired();
+        builder.Property(x => x.IsCounting).IsRequired();
 
         builder.Property(x => x.CreatedAt).HasColumnType("datetime2(3)");
         builder.Property(x => x.CreatedBy).HasMaxLength(50).HasDefaultValue("system");

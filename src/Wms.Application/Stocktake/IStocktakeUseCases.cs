@@ -20,6 +20,12 @@ public interface IStocktakeUseCases
     /// <summary>录入实盘数量。</summary>
     Task RecordCountAsync(long planId, RecordCountRequest request, CancellationToken cancellationToken);
 
+    /// <summary>录入账外货（账面没有但实物盘到的行）。</summary>
+    Task<long> AddUnbookedLineAsync(long planId, AddStocktakeLineRequest request, CancellationToken cancellationToken);
+
+    /// <summary>复盘某行实盘数。</summary>
+    Task RecheckAsync(long planId, long lineId, RecheckRequest request, CancellationToken cancellationToken);
+
     /// <summary>过账：按实盘差异调整库存，并把计划置为已完成。</summary>
     Task<StocktakePostResultDto> PostAsync(long planId, CancellationToken cancellationToken);
 
