@@ -30,6 +30,7 @@ internal sealed class ReceiptOrderCommands(
     IInboundStockWriter stockWriter,
     ITransactionCoordinator transactions,
     INumberGenerator numbers,
+    IIdempotencyStore idempotency,
     IValidator<CreateReceiptOrderRequest> createValidator,
     IValidator<ReceiveLineRequest> receiveValidator,
     IValidator<SubmitInspectionRequest> inspectionValidator) : IReceiptOrderCommands
@@ -40,6 +41,7 @@ internal sealed class ReceiptOrderCommands(
     private readonly ICurrentUserProvider _currentUser = currentUser;
     private readonly IInboundStockWriter _stockWriter = stockWriter;
     private readonly INumberGenerator _numbers = numbers;
+    private readonly IIdempotencyStore _idempotency = idempotency;
 
     public async Task<long> CreateAsync(CreateReceiptOrderRequest request, CancellationToken cancellationToken)
     {
@@ -140,6 +142,14 @@ internal sealed class ReceiptOrderCommands(
         var order = await LoadAsync(id, cancellationToken);
         var line = order.GetLine(request.LineNumber);
 
+        // 同一行重复提交质检：直接返回第一次的结果，不重复回写库存也不重复开拒收单
+        var cached = await _idempotency.TryGetAsync<InspectionResultDto>(
+            "inbound.inspect.submit", order.ReceiptNo, request.LineNumber, cancellationToken);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
         var qualified = Quantity.Of(request.QualifiedQuantity);
         var unqualified = Quantity.Of(request.UnqualifiedQuantity);
 
@@ -202,16 +212,21 @@ internal sealed class ReceiptOrderCommands(
                 createdBy: _currentUser.UserName));
         }
 
-        await _db.SaveChangesAsync(cancellationToken);
-        await scope.CommitAsync(cancellationToken);
-
-        return new InspectionResultDto(
+        var result = new InspectionResultDto(
             inspectionNo,
             inspected.Value,
             qualified.Value,
             unqualified.Value,
             (byte)inspection.Result,
             rejectNo);
+
+        _idempotency.Record(
+            "inbound.inspect.submit", order.ReceiptNo, request.LineNumber, result);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+
+        return result;
     }
 
     public async Task FreezeRejectionAsync(long rejectOrderId, CancellationToken cancellationToken)
@@ -411,6 +426,13 @@ internal sealed class ReceiptOrderCommands(
         var order = await LoadAsync(id, cancellationToken);
         var line = order.GetLine(lineNumber);
 
+        var cached = await _idempotency.TryGetAsync<PutawayResultDto>(
+            "inbound.putaway", order.ReceiptNo, lineNumber, cancellationToken);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
         var taskNo = $"PA-{order.ReceiptNo}-{lineNumber}";
 
         // 免检物料没有质检环节：收货即为可用，允许从「已收」直接上架。
@@ -478,10 +500,15 @@ internal sealed class ReceiptOrderCommands(
         task.Complete(targetLocationId, operatorId: null, DateTime.Now);
         _db.PutawayTasks.Add(task);
 
+        var putawayResult = new PutawayResultDto(
+            taskNo, result.FromLocationId, targetLocationId, putawayQuantity);
+
+        _idempotency.Record("inbound.putaway", order.ReceiptNo, lineNumber, putawayResult);
+
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
 
-        return new PutawayResultDto(taskNo, result.FromLocationId, targetLocationId, putawayQuantity);
+        return putawayResult;
     }
 
     /// <summary>

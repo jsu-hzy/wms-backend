@@ -147,7 +147,7 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
     }
 
     [Fact]
-    public async Task 质检数量不等_免检物料_重复提交均应拒绝()
+    public async Task 质检数量不等_免检物料被拒_重复提交复用结果()
     {
         var client = factory.CreateClientWithPermissions(AllPermissions);
 
@@ -176,6 +176,7 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
             unqualifiedQuantity = 0m
         });
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var okSummary = await ok.Content.ReadFromJsonAsync<InspectionSummary>();
 
         var repeat = await client.PostAsJsonAsync($"{ReceiptsPath}/{receiptId}/lines/inspect", new
         {
@@ -183,7 +184,11 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
             qualifiedQuantity = 10m,
             unqualifiedQuantity = 0m
         });
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, repeat.StatusCode);
+
+        // 幂等键命中：返回第一次的质检单号，不重复回写库存
+        Assert.Equal(HttpStatusCode.OK, repeat.StatusCode);
+        var repeatSummary = await repeat.Content.ReadFromJsonAsync<InspectionSummary>();
+        Assert.Equal(okSummary!.InspectionNo, repeatSummary!.InspectionNo);
 
         // ── 免检物料调质检：没有待检余额，必须拒绝
         var exemptMaterialId = await CreateMaterialAsync(client, inspectionExempt: true);

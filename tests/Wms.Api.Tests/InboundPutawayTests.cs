@@ -148,7 +148,7 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
     }
 
     [Fact]
-    public async Task 重复上架被拒_且不产生第二次移动()
+    public async Task 重复上架返回第一次结果_且不产生第二次移动()
     {
         var client = factory.CreateClientWithPermissions(AllPermissions);
 
@@ -165,8 +165,12 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
 
         var again = await client.PostAsync(url, null);
 
-        // 行状态已不是合格，上架入口必须拒绝；库存保持 4，不会变成 8
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, again.StatusCode);
+        // 幂等键命中：同键重复请求返回第一次的结果，不再移动库存
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        var firstResult = await first.Content.ReadFromJsonAsync<PutawayResult>();
+        var againResult = await again.Content.ReadFromJsonAsync<PutawayResult>();
+        Assert.Equal(firstResult!.TaskNo, againResult!.TaskNo);
+        Assert.Equal(firstResult.Quantity, againResult.Quantity);
 
         var balances = await BalancesAsync(client, materialId);
         Assert.Equal(4m, balances.Sum(x => x.OnHand));

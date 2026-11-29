@@ -13,12 +13,12 @@ using Wms.Infrastructure.Persistence.Outbound.Commands;
 using Wms.Infrastructure.Persistence.Outbound.Queries;
 using Wms.Infrastructure.Persistence.Reports;
 using Wms.Infrastructure.Identity;
+using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
 using Wms.Infrastructure.Persistence.Inbound.Queries;
 using Wms.Infrastructure.Persistence.Inventory;
 using Wms.Infrastructure.Persistence.Outbound;
 using Wms.Infrastructure.Persistence.Identity;
-using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Interceptors;
 using Wms.Infrastructure.Persistence.MasterData;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
@@ -174,6 +174,7 @@ public static class PersistenceServiceCollectionExtensions
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
         });
 
+        services.AddScoped<IIdempotencyStore, IdempotencyStore>();
         services.AddScoped<IReceiptOrderCommands, ReceiptOrderCommands>();
         services.AddScoped<IReceiptOrderQueries, ReceiptOrderQueries>();
 

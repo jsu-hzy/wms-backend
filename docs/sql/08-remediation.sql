@@ -126,6 +126,26 @@ GO
 PRINT N'08-remediation.sql 执行完成：D2/D3/D4 已就绪。';
 GO
 
+/* ── D8. 写动作幂等键 ───────────────────────────────────────────────────────
+   键 = (Action, SourceNo, SourceLineNo)。同键重复请求直接返回上次结果，
+   不重复扣减也不重复生成单据。结果 JSON 留在这里，调用方不必反查多张表。
+   -------------------------------------------------------------------------- */
+IF OBJECT_ID('dbo.WriteIdempotency', 'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.WriteIdempotency
+    (
+        Id            bigint IDENTITY(1,1) NOT NULL,
+        Action        nvarchar(64)  NOT NULL,
+        SourceNo      nvarchar(64)  NOT NULL,
+        SourceLineNo  int           NULL,
+        ResultJson    nvarchar(max) NULL,
+        CreatedAt     datetime2(3)  NOT NULL CONSTRAINT DF_WriteIdempotency_CreatedAt DEFAULT(SYSDATETIME()),
+        CONSTRAINT PK_WriteIdempotency PRIMARY KEY CLUSTERED (Id),
+        CONSTRAINT UQ_WriteIdempotency_Key UNIQUE (Action, SourceNo, SourceLineNo)
+    );
+END
+GO
+
 /* ============================================================================
    回滚（仅在需要整体退回时手工执行，不要和上面的脚本一起跑）
    ----------------------------------------------------------------------------

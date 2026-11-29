@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Wms.Domain.Common;
 using Wms.Domain.Inbound;
 using Wms.Infrastructure.Persistence.Inbound.Configurations;
 
@@ -32,6 +33,9 @@ public sealed class InboundDbContext(DbContextOptions<InboundDbContext> options)
     /// <summary>上架任务。</summary>
     public DbSet<PutawayTask> PutawayTasks => Set<PutawayTask>();
 
+    /// <summary>写动作幂等键。</summary>
+    public DbSet<WriteIdempotency> WriteIdempotency => Set<WriteIdempotency>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -41,5 +45,6 @@ public sealed class InboundDbContext(DbContextOptions<InboundDbContext> options)
         modelBuilder.ApplyConfiguration(new InspectionOrderConfiguration());
         modelBuilder.ApplyConfiguration(new RejectOrderConfiguration());
         modelBuilder.ApplyConfiguration(new PutawayTaskConfiguration());
+        modelBuilder.ApplyConfiguration(new WriteIdempotencyConfiguration());
     }
 }
