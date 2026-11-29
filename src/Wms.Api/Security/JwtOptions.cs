@@ -15,6 +15,34 @@ public sealed class JwtOptions
     /// <summary>配置节点名。</summary>
     public const string SectionName = "Jwt";
 
+    /// <summary>开发/测试环境专用密钥，生产环境出现即拒绝启动。</summary>
+    public const string DevelopmentKey = "dev-only-wms-signing-key-change-me-in-production-0123456789";
+
+    /// <summary>
+    /// 生产环境密钥校验：长度不足或仍是开发占位密钥时直接失败。
+    /// 为什么在启动时抛？等第一次签发令牌才报错，等于把风险留到上线后。
+    /// </summary>
+    public static void EnsureSafeForEnvironment(string environmentName, string key)
+    {
+        if (environmentName is "Development" or "Test")
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(key) || key.Length < 32)
+        {
+            throw new InvalidOperationException("Jwt:Key 至少需要 32 个字符（256 位），请检查配置。");
+        }
+
+        if (string.Equals(key, DevelopmentKey, StringComparison.Ordinal)
+            || key.Contains("change-me", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("dev-only", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "生产环境禁止使用开发默认 JWT 密钥，请通过环境变量或密钥管理服务注入 Jwt:Key。");
+        }
+    }
+
     /// <summary>签发者。</summary>
     public string Issuer { get; set; } = "Wms.Api";
 

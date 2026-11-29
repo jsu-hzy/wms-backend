@@ -55,12 +55,9 @@ builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptio
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
     ?? throw new InvalidOperationException("缺少 Jwt 配置节，请检查 appsettings.json。");
 
-// 启动即校验：密钥太短会让 HS256 的安全性大打折扣，
-// 这种事等到第一次签发令牌才报错就太晚了
-if (jwtOptions.Key.Length < 32)
-{
-    throw new InvalidOperationException("Jwt:Key 至少需要 32 个字符（256 位），请检查配置。");
-}
+// 启动即校验：密钥太短会让 HS256 的安全性大打折扣；
+// 非开发环境还拒绝开发默认密钥，避免把测试密钥带上线
+JwtOptions.EnsureSafeForEnvironment(builder.Environment.EnvironmentName, jwtOptions.Key);
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>

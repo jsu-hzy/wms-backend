@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Wms.Api.Security;
 
 namespace Wms.Api.Tests;
 
@@ -137,5 +138,21 @@ public sealed class ApiAuthAndValidationTests(WmsApiFactory factory) : IClassFix
         var response = await client.PostAsync("/api/outbound/requisitions/1/ship", null);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public void 生产环境使用开发默认JWT密钥时拒绝启动()
+    {
+        var error = Assert.Throws<InvalidOperationException>(
+            () => JwtOptions.EnsureSafeForEnvironment("Production", JwtOptions.DevelopmentKey));
+
+        Assert.Contains("默认 JWT 密钥", error.Message);
+    }
+
+    [Fact]
+    public void 开发与测试环境允许开发默认JWT密钥()
+    {
+        JwtOptions.EnsureSafeForEnvironment("Development", JwtOptions.DevelopmentKey);
+        JwtOptions.EnsureSafeForEnvironment("Test", JwtOptions.DevelopmentKey);
     }
 }
