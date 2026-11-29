@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Wms.Domain.Common;
 using Wms.Domain.Inventory;
 using Wms.Domain.Stocktake;
 using Wms.Infrastructure.Persistence.Inventory.Configurations;
@@ -45,6 +46,9 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     /// <summary>审计日志。</summary>
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
 
+    /// <summary>Outbox 事件发件箱。</summary>
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -58,5 +62,6 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         modelBuilder.ApplyConfiguration(new StocktakeLineConfiguration());
         modelBuilder.ApplyConfiguration(new InventorySnapshotConfiguration());
         modelBuilder.ApplyConfiguration(new AuditLogConfiguration());
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }

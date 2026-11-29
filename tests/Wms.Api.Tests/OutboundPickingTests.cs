@@ -270,6 +270,15 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
 
         Assert.Equal(HttpStatusCode.NoContent, submit.StatusCode);
 
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OutboundDbContext>();
+        var outbox = await db.OutboxMessages.AsNoTracking()
+            .OrderByDescending(x => x.Id)
+            .FirstOrDefaultAsync();
+
+        Assert.NotNull(outbox);
+        Assert.Contains("PickTaskSubmittedEvent", outbox!.EventType);
+
         var rows = await client.GetFromJsonAsync<List<BalanceRow>>(
             $"/api/inventory/balances?materialId={materialId}");
 

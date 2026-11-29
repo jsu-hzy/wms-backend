@@ -191,6 +191,7 @@ public static class PersistenceServiceCollectionExtensions
         string connectionString)
     {
         services.TryAddScoped<AuditSaveChangesInterceptor>();
+        services.TryAddScoped<OutboxSaveChangesInterceptor>();
 
         services.AddDbContext<InventoryDbContext>((serviceProvider, options) =>
         {
@@ -206,6 +207,7 @@ public static class PersistenceServiceCollectionExtensions
             });
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+            options.AddInterceptors(serviceProvider.GetRequiredService<OutboxSaveChangesInterceptor>());
         });
 
         // 入库专用的库存写入口：入库域只认这个接口，拿不到 InventoryDbContext
@@ -238,6 +240,7 @@ public static class PersistenceServiceCollectionExtensions
         string connectionString)
     {
         services.TryAddScoped<AuditSaveChangesInterceptor>();
+        services.TryAddScoped<OutboxSaveChangesInterceptor>();
 
         services.AddDbContext<OutboundDbContext>((serviceProvider, options) =>
         {
@@ -253,6 +256,7 @@ public static class PersistenceServiceCollectionExtensions
             });
 
             options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
+            options.AddInterceptors(serviceProvider.GetRequiredService<OutboxSaveChangesInterceptor>());
         });
 
         services.AddScoped<IRequisitionCommands, RequisitionCommands>();

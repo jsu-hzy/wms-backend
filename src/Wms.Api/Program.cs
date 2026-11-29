@@ -45,6 +45,7 @@ builder.Services.AddOutboundPersistence(connectionString);
 // 这里后注册的实现优先级更高，审计字段才会记真实登录名而不是 system
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserProvider, HttpContextCurrentUserProvider>();
+builder.Services.AddHostedService<Wms.Api.Outbox.OutboxDispatcher>();
 builder.Services.AddSingleton<ITokenIssuer, JwtTokenIssuer>();
 
 // 必须显式 Configure：JwtTokenIssuer 通过 IOptions<JwtOptions> 拿配置，

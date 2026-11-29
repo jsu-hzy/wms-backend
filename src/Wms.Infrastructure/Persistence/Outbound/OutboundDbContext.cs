@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Wms.Domain.Common;
 using Wms.Domain.Outbound;
+using Wms.Infrastructure.Persistence.Inventory.Configurations;
 using Wms.Infrastructure.Persistence.Outbound.Configurations;
 
 namespace Wms.Infrastructure.Persistence.Outbound;
@@ -25,6 +27,9 @@ public sealed class OutboundDbContext(DbContextOptions<OutboundDbContext> option
     /// <summary>拣货扫码记录（成功与失败都留痕）。</summary>
     public DbSet<PickTaskScan> PickTaskScans => Set<PickTaskScan>();
 
+    /// <summary>Outbox 事件发件箱。</summary>
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -33,5 +38,6 @@ public sealed class OutboundDbContext(DbContextOptions<OutboundDbContext> option
         modelBuilder.ApplyConfiguration(new RequisitionOrderConfiguration());
         modelBuilder.ApplyConfiguration(new RequisitionOrderLineConfiguration());
         modelBuilder.ApplyConfiguration(new PickTaskScanConfiguration());
+        modelBuilder.ApplyConfiguration(new OutboxMessageConfiguration());
     }
 }
