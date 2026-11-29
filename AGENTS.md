@@ -184,11 +184,11 @@ D:\01-DevEnv\dotnet10\dotnet.exe test tests/Wms.Domain.Tests --nologo
 | **唯一允许物理删除的主数据** | `UnitConversion`（换算规则）：该表没有 `IsActive` 列，而错的换算率会污染之后所有换算，必须能彻底移除。其它主数据一律停用代替删除 |
 | **M3 身份权限（已完成）** | RBAC 五表实体与 `IdentityDbContext`；PBKDF2-SHA256（10 万次迭代、固定时间比较）；JWT 签发与校验（HS256）；`/api/auth/login`、`/api/auth/me`；主数据接口要求登录，写操作要求 `masterdata.write`；`ICurrentUserProvider` 换成读 HttpContext，**审计字段已记录真实登录名**；测试 55 → **61** 个 |
 
-**健康基线（2026-11-21 全量回归复验，交接时对照）**
+**健康基线（2026-11-29 全量回归复验，交接时对照）**
 
 ```powershell
 D:\01-DevEnv\dotnet10\dotnet.exe build Wms.slnx --nologo   # 0 警告 0 错误
-D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 176 / 失败 0 / 跳过 0（领域 128 + API 48）
+D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 185 / 失败 0 / 跳过 0（领域 128 + API 57）
 
 # API 集成测试跑在独立测试库 WmsDb_Test 上，不碰开发库 WmsDb
 # 首次或想重置：tools\create-test-db.ps1（DROP+CREATE+41 表+3 视图，约 7 秒）
