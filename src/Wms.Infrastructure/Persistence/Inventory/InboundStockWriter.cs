@@ -685,6 +685,82 @@ internal sealed class InboundStockWriter(
             remark: $"{remark}：转入"));
     }
 
+    public async Task FreezeRejectionAsync(
+        ConcessionStockRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("拒收转冻结数量必须大于 0。");
+        }
+
+        var label = await RequireLabelAsync(request.LabelCode, cancellationToken);
+
+        await ExecuteWriteAsync(
+            ct => ApplyAddBalanceAsync(
+                request,
+                label,
+                InventoryStatus.Frozen,
+                StockMoveType.Freeze,
+                "拒收转冻结待退",
+                ct),
+            cancellationToken);
+    }
+
+    private async Task ApplyAddBalanceAsync(
+        ConcessionStockRequest request,
+        Label label,
+        InventoryStatus status,
+        StockMoveType moveType,
+        string remark,
+        CancellationToken cancellationToken)
+    {
+        var template = await inventoryDb.Balances
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.LabelId == label.Id, cancellationToken)
+            ?? throw new DomainException($"标签 {label.LabelCode} 没有库存余额，无法回补。");
+
+        var target = await inventoryDb.Balances
+            .FirstOrDefaultAsync(
+                x => x.LabelId == label.Id
+                     && x.LocationId == template.LocationId
+                     && x.Status == status,
+                cancellationToken);
+
+        if (target is null)
+        {
+            target = InventoryBalance.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: template.WarehouseId,
+                zoneId: template.ZoneId,
+                locationId: template.LocationId,
+                batchNo: template.BatchNo,
+                status: status,
+                expiryDate: template.ExpiryDate);
+            inventoryDb.Balances.Add(target);
+        }
+
+        var before = target.OnHand.Value;
+        target.Increase(Quantity.Of(request.Quantity));
+
+        inventoryDb.Transactions.Add(InventoryTransaction.Create(
+            labelId: label.Id,
+            materialId: label.MaterialId,
+            warehouseId: target.WarehouseId,
+            zoneId: target.ZoneId,
+            locationId: target.LocationId,
+            moveType: moveType,
+            quantityDelta: request.Quantity,
+            beforeOnHand: before,
+            sourceType: SourceTypeReceipt,
+            sourceNo: request.SourceNo,
+            balanceId: target.Id == 0 ? null : target.Id,
+            batchNo: label.BatchNo,
+            sourceLineNo: request.SourceLineNo,
+            remark: remark));
+    }
+
     private async Task ApplyConcessionAsync(
         ConcessionStockRequest request,
         Label label,

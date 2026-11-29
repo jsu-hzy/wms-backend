@@ -56,6 +56,9 @@ public interface IReceiptOrderCommands
         ConcessionRequest request,
         CancellationToken cancellationToken);
 
+    /// <summary>拒收转冻结待退：回补冻结库存并收口拒收单。</summary>
+    Task FreezeRejectionAsync(long rejectOrderId, CancellationToken cancellationToken);
+
     /// <summary>取消单据。只有「待收货」状态允许。</summary>
     Task CancelAsync(long id, CancellationToken cancellationToken);
 }

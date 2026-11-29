@@ -93,6 +93,16 @@ public static class InboundEndpoints
                 Results.Ok(await commands.ListInspectionsAsync(id, cancellationToken)))
             .WithSummary("收货单的质检记录");
 
+        group.MapPost("/rejections/{id:long}/freeze", async (
+                long id,
+                IReceiptOrderCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                await commands.FreezeRejectionAsync(id, cancellationToken);
+                return Results.NoContent();
+            })
+            .WithSummary("拒收转冻结待退：回补冻结库存并收口拒收单");
+
         group.MapPost("/receipts/{id:long}/rejections/{rejectId:long}/concession", async (
                 long id,
                 long rejectId,

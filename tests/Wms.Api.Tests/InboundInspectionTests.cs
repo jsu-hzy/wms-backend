@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Wms.Application.Inventory;
 using Wms.Contracts.Inventory;
+using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Inventory;
 
 namespace Wms.Api.Tests;
@@ -286,6 +287,34 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
 
         var reconcile = await client.GetFromJsonAsync<ReconcileRow>("/api/inventory/reconcile");
         Assert.Equal(0, reconcile!.MismatchCount);
+    }
+
+    [Fact]
+    public async Task 拒收转冻结_回补冻结库存并记录创建人()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+        var materialId = await CreateMaterialAsync(client, inspectionExempt: false);
+        var (_, rejectId) = await CreateFullyRejectedAsync(client, materialId);
+
+        var before = await BalancesAsync(client, materialId);
+        Assert.Equal(0m, before.Sum(x => x.OnHand));
+
+        var response = await client.PostAsync($"/api/inbound/rejections/{rejectId}/freeze", null);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        var after = await BalancesAsync(client, materialId);
+        Assert.Equal(10m, after.Where(x => x.Status == StatusFrozen).Sum(x => x.OnHand));
+
+        var rejections = await client.GetFromJsonAsync<List<RejectRow>>("/api/inbound/rejections?take=50");
+        Assert.Equal(5, Assert.Single(rejections!, x => x.Id == rejectId).Status);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<InboundDbContext>();
+        var createdBy = await db.RejectOrders.AsNoTracking()
+            .Where(x => x.Id == rejectId)
+            .Select(x => x.CreatedBy)
+            .SingleAsync();
+        Assert.Equal("api-test-user", createdBy);
     }
 
     // ── 辅助 ──────────────────────────────────────────

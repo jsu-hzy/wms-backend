@@ -167,7 +167,7 @@ CREATE TABLE dbo.RejectOrder
     CONSTRAINT FK_RejectOrder_Label FOREIGN KEY (LabelId) REFERENCES dbo.Label (Id),
     CONSTRAINT FK_RejectOrder_Material FOREIGN KEY (MaterialId) REFERENCES dbo.Material (Id),
     CONSTRAINT CK_RejectOrder_Qty CHECK (RejectQuantity > 0),
-    CONSTRAINT CK_RejectOrder_Status CHECK (Status BETWEEN 1 AND 4) -- 4 = 让步接收
+    CONSTRAINT CK_RejectOrder_Status CHECK (Status BETWEEN 1 AND 5) -- 4让步接收 5冻结待退
 );
 GO
 

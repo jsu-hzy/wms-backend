@@ -49,6 +49,9 @@ public interface IInboundStockWriter
     /// </summary>
     Task ConcedeAsync(ConcessionStockRequest request, CancellationToken cancellationToken);
 
+    /// <summary>拒收转冻结：把质检时扣掉的不合格量重新计入冻结余额，等待退运。</summary>
+    Task FreezeRejectionAsync(ConcessionStockRequest request, CancellationToken cancellationToken);
+
     /// <summary>冻结：可用 → 冻结，现存量不变。</summary>
     Task FreezeAsync(StockStatusRequest request, CancellationToken cancellationToken);
 

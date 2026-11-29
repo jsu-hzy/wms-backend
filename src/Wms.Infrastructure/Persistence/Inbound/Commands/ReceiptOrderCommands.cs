@@ -198,7 +198,8 @@ internal sealed class ReceiptOrderCommands(
                 line.MaterialId,
                 unqualified,
                 line.UnitCode,
-                reason));
+                reason,
+                createdBy: _currentUser.UserName));
         }
 
         await _db.SaveChangesAsync(cancellationToken);
@@ -211,6 +212,43 @@ internal sealed class ReceiptOrderCommands(
             unqualified.Value,
             (byte)inspection.Result,
             rejectNo);
+    }
+
+    public async Task FreezeRejectionAsync(long rejectOrderId, CancellationToken cancellationToken)
+    {
+        var reject = await _db.RejectOrders
+            .FirstOrDefaultAsync(x => x.Id == rejectOrderId, cancellationToken)
+            ?? throw new DomainException($"拒收单 {rejectOrderId} 不存在。");
+
+        if (reject.IsHandled)
+        {
+            throw new DomainException($"拒收单 {reject.RejectNo} 当前为 {reject.Status}，已经处置过，不能再次转冻结。");
+        }
+
+        var line = await _db.ReceiptOrderLines
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == reject.ReceiptOrderLineId, cancellationToken)
+            ?? throw new DomainException("拒收单对应的收货行不存在。");
+
+        var order = await _db.ReceiptOrders
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == reject.ReceiptOrderId, cancellationToken)
+            ?? throw new DomainException($"收货单 {reject.ReceiptOrderId} 不存在。");
+
+        reject.MarkFrozen(DateTime.Now);
+
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
+        await _stockWriter.FreezeRejectionAsync(
+            new ConcessionStockRequest(
+                LabelCode: $"{order.ReceiptNo}-{line.LineNumber}",
+                Quantity: reject.RejectQuantity.Value,
+                SourceNo: reject.RejectNo,
+                SourceLineNo: line.LineNumber),
+            cancellationToken);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
     }
 
     public async Task<ConcessionResultDto> ApproveConcessionAsync(
