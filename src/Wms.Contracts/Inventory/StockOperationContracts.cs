@@ -73,3 +73,16 @@ public sealed record InspectStockResult(
     long LabelId,
     decimal AvailableOnHandAfter,
     decimal InspectionOnHandAfter);
+
+/// <summary>
+/// 让步接收回补：质检时不合格量已被扣减，特批放行后要把这部分加回可用余额。
+/// </summary>
+/// <param name="LabelCode">标签码（收货单号-行号）。</param>
+/// <param name="Quantity">回补数量（= 拒收单数量）。</param>
+/// <param name="SourceNo">来源单号（拒收单号）。</param>
+/// <param name="SourceLineNo">来源行号。</param>
+public sealed record ConcessionStockRequest(
+    string LabelCode,
+    decimal Quantity,
+    string SourceNo,
+    int? SourceLineNo = null);

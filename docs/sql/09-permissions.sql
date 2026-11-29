@@ -64,3 +64,21 @@ WHERE r.RoleCode = N'ADMIN'
   AND p.PermissionCode IN (N'inbound.inspect', N'inbound.putaway', N'outbound.ship')
   AND NOT EXISTS (SELECT 1 FROM dbo.RolePermission x WHERE x.RoleId = r.Id AND x.PermissionId = p.Id);
 GO
+
+/* ----------------------------------------------------------------------------
+   让步接收：独立于质检的审批权限
+   ---------------------------------------------------------------------------- */
+
+IF NOT EXISTS (SELECT 1 FROM dbo.Permission WHERE PermissionCode = N'inbound.concession')
+    INSERT dbo.Permission (PermissionCode, PermissionName, PermissionType, ParentId, SortOrder)
+    VALUES (N'inbound.concession', N'入库让步接收审批', 2, NULL, 64);
+GO
+
+INSERT dbo.RolePermission (RoleId, PermissionId)
+SELECT r.Id, p.Id
+FROM dbo.AppRole r
+CROSS JOIN dbo.Permission p
+WHERE r.RoleCode = N'ADMIN'
+  AND p.PermissionCode = N'inbound.concession'
+  AND NOT EXISTS (SELECT 1 FROM dbo.RolePermission x WHERE x.RoleId = r.Id AND x.PermissionId = p.Id);
+GO

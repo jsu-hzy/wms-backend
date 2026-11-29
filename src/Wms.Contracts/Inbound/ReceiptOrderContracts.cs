@@ -166,3 +166,18 @@ public sealed record PutawayResultDto(
     long FromLocationId,
     long ToLocationId,
     decimal Quantity);
+
+/// <summary>让步接收审批请求。</summary>
+/// <param name="Remark">审批理由（写入质检单备注）。</param>
+public sealed record ConcessionRequest(string? Remark);
+
+/// <summary>让步接收结果。</summary>
+/// <param name="RejectNo">被放行的拒收单号。</param>
+/// <param name="InspectionNo">对应质检单号。</param>
+/// <param name="ApprovedBy">审批人登录名。</param>
+/// <param name="Quantity">回补可用的数量。</param>
+public sealed record ConcessionResultDto(
+    string RejectNo,
+    string InspectionNo,
+    string ApprovedBy,
+    decimal Quantity);

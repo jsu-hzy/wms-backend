@@ -19,7 +19,10 @@ public enum RejectOrderStatus : byte
     ReturnedToSupplier = 2,
 
     /// <summary>已报废：实物已报废，库存已扣回。</summary>
-    Scrapped = 3
+    Scrapped = 3,
+
+    /// <summary>让步接收：经审批特批放行，库存已回补到可用。</summary>
+    Concession = 4
 }
 
 /// <summary>
@@ -149,6 +152,9 @@ public sealed class RejectOrder
     /// <summary>就地报废。</summary>
     public void MarkScrapped(DateTime handledAt) => Finish(RejectOrderStatus.Scrapped, handledAt);
 
+    /// <summary>让步接收：特批放行，货重新计入可用库存。</summary>
+    public void MarkConcession(DateTime handledAt) => Finish(RejectOrderStatus.Concession, handledAt);
+
     /// <summary>
     /// 收口到终态。只允许从「新建」出发 ——
     /// 已退运的单再改成报废，库存会被扣第二次。
@@ -166,5 +172,7 @@ public sealed class RejectOrder
     }
 
     /// <summary>是否已处置完成。</summary>
-    public bool IsHandled => Status is RejectOrderStatus.ReturnedToSupplier or RejectOrderStatus.Scrapped;
+    public bool IsHandled => Status is RejectOrderStatus.ReturnedToSupplier
+        or RejectOrderStatus.Scrapped
+        or RejectOrderStatus.Concession;
 }

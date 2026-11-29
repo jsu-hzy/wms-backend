@@ -49,6 +49,13 @@ public interface IReceiptOrderCommands
     /// </summary>
     Task<PutawayResultDto> PutawayLineAsync(long id, int lineNumber, long targetLocationId, CancellationToken cancellationToken);
 
+    /// <summary>让步接收：审批放行某张拒收单对应的不合格量。</summary>
+    Task<ConcessionResultDto> ApproveConcessionAsync(
+        long receiptOrderId,
+        long rejectOrderId,
+        ConcessionRequest request,
+        CancellationToken cancellationToken);
+
     /// <summary>取消单据。只有「待收货」状态允许。</summary>
     Task CancelAsync(long id, CancellationToken cancellationToken);
 }

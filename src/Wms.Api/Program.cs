@@ -272,6 +272,12 @@ static string ResolveInboundPermission(PathString path)
 {
     var value = path.Value ?? string.Empty;
 
+    // 让步接收是"明知不合格还放行"，必须比质检多一道授权
+    if (value.EndsWith("/concession", StringComparison.OrdinalIgnoreCase))
+    {
+        return "inbound.concession";
+    }
+
     // 质检与拒收处置是质量岗的职责，不与收货同权
     if (value.Contains("/inspect", StringComparison.OrdinalIgnoreCase)
         || value.Contains("/rejections", StringComparison.OrdinalIgnoreCase))

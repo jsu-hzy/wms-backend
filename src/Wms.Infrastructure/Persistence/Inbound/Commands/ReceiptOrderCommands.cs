@@ -26,6 +26,7 @@ internal sealed class ReceiptOrderCommands(
     InboundDbContext db,
     MasterDataDbContext masterData,
     InventoryDbContext inventoryDb,
+    ICurrentUserProvider currentUser,
     IInboundStockWriter stockWriter,
     ITransactionCoordinator transactions,
     INumberGenerator numbers,
@@ -36,6 +37,7 @@ internal sealed class ReceiptOrderCommands(
     private readonly InboundDbContext _db = db;
     private readonly MasterDataDbContext _masterData = masterData;
     private readonly InventoryDbContext _inventory = inventoryDb;
+    private readonly ICurrentUserProvider _currentUser = currentUser;
     private readonly IInboundStockWriter _stockWriter = stockWriter;
     private readonly INumberGenerator _numbers = numbers;
 
@@ -209,6 +211,66 @@ internal sealed class ReceiptOrderCommands(
             unqualified.Value,
             (byte)inspection.Result,
             rejectNo);
+    }
+
+    public async Task<ConcessionResultDto> ApproveConcessionAsync(
+        long receiptOrderId,
+        long rejectOrderId,
+        ConcessionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var reject = await _db.RejectOrders
+            .FirstOrDefaultAsync(
+                x => x.Id == rejectOrderId && x.ReceiptOrderId == receiptOrderId,
+                cancellationToken)
+            ?? throw new DomainException($"拒收单 {rejectOrderId} 不属于收货单 {receiptOrderId}。");
+
+        if (reject.IsHandled)
+        {
+            throw new DomainException($"拒收单 {reject.RejectNo} 当前为 {reject.Status}，已经处置过，不能重复让步接收。");
+        }
+
+        var line = await _db.ReceiptOrderLines
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == reject.ReceiptOrderLineId, cancellationToken)
+            ?? throw new DomainException("拒收单对应的收货行不存在。");
+
+        var order = await _db.ReceiptOrders
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == receiptOrderId, cancellationToken)
+            ?? throw new DomainException($"收货单 {receiptOrderId} 不存在。");
+
+        var inspection = await _db.InspectionOrders
+            .Where(x => x.ReceiptOrderLineId == reject.ReceiptOrderLineId
+                        && x.Result == InspectionResult.Unqualified)
+            .OrderByDescending(x => x.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new DomainException("该拒收单没有对应的不合格质检单，不能让步接收。");
+
+        var approvedBy = _currentUser.UserName;
+
+        // 领域方法先改内存状态：审批人和质检结论必须同批落库，不能只回库存不回单据。
+        inspection.ApproveConcession(approvedBy, DateTime.Now, request.Remark);
+        reject.MarkConcession(DateTime.Now);
+
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
+        await _stockWriter.ConcedeAsync(
+            new ConcessionStockRequest(
+                LabelCode: $"{order.ReceiptNo}-{line.LineNumber}",
+                Quantity: reject.RejectQuantity.Value,
+                SourceNo: reject.RejectNo,
+                SourceLineNo: line.LineNumber),
+            cancellationToken);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await scope.CommitAsync(cancellationToken);
+
+        return new ConcessionResultDto(
+            reject.RejectNo,
+            inspection.InspectionNo,
+            approvedBy,
+            reject.RejectQuantity.Value);
     }
 
     public async Task<IReadOnlyList<InspectionDto>> ListInspectionsAsync(

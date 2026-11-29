@@ -43,4 +43,9 @@ public interface IInboundStockWriter
     /// 余额变了、流水没写，对账就永远对不上。
     /// </summary>
     Task<InspectStockResult> InspectAsync(InspectStockRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 让步接收回补：把质检时扣掉的不合格量重新计入可用余额，并写一条可追溯流水。
+    /// </summary>
+    Task ConcedeAsync(ConcessionStockRequest request, CancellationToken cancellationToken);
 }

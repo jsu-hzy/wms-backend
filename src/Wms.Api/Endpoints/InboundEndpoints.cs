@@ -93,6 +93,19 @@ public static class InboundEndpoints
                 Results.Ok(await commands.ListInspectionsAsync(id, cancellationToken)))
             .WithSummary("收货单的质检记录");
 
+        group.MapPost("/receipts/{id:long}/rejections/{rejectId:long}/concession", async (
+                long id,
+                long rejectId,
+                ConcessionRequest? request,
+                IReceiptOrderCommands commands,
+                CancellationToken cancellationToken) =>
+            {
+                var result = await commands.ApproveConcessionAsync(
+                    id, rejectId, request ?? new ConcessionRequest(null), cancellationToken);
+                return Results.Ok(result);
+            })
+            .WithSummary("让步接收：审批放行不合格量并回补可用库存");
+
         group.MapGet("/rejections", async (
                 IReceiptOrderCommands commands,
                 byte? status,

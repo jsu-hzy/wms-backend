@@ -29,7 +29,7 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
     private static readonly string[] AllPermissions =
     [
         "masterdata.view", "masterdata.write",
-        "inbound.view", "inbound.receive", "inbound.inspect", "inbound.putaway",
+        "inbound.view", "inbound.receive", "inbound.inspect", "inbound.concession", "inbound.putaway",
         "outbound.pick.claim", "inventory.view"
     ];
 
@@ -201,10 +201,89 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.UnprocessableEntity, exemptInspect.StatusCode);
     }
 
+    [Fact]
+    public async Task 让步接收_回补不合格量并留审批人()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+        var materialId = await CreateMaterialAsync(client, inspectionExempt: false);
+        var (receiptId, rejectId) = await CreateFullyRejectedAsync(client, materialId);
+
+        var before = await BalancesAsync(client, materialId);
+        Assert.Equal(0m, before.Sum(x => x.OnHand));
+
+        var response = await client.PostAsJsonAsync(
+            $"{ReceiptsPath}/{receiptId}/rejections/{rejectId}/concession",
+            new { remark = "生产急需" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<ConcessionResult>();
+        Assert.NotNull(result);
+        Assert.Equal("api-test-user", result!.ApprovedBy);
+        Assert.Equal(10m, result.Quantity);
+
+        var rejections = await client.GetFromJsonAsync<List<RejectRow>>("/api/inbound/rejections?take=50");
+        Assert.Equal(4, Assert.Single(rejections!, x => x.Id == rejectId).Status);
+
+        var after = await BalancesAsync(client, materialId);
+        Assert.Equal(10m, after.Sum(x => x.OnHand));
+        Assert.Equal(10m, after.Where(x => x.Status == StatusAvailable).Sum(x => x.OnHand));
+
+        var reconcile = await client.GetFromJsonAsync<ReconcileRow>("/api/inventory/reconcile");
+        Assert.Equal(0, reconcile!.MismatchCount);
+    }
+
+    [Fact]
+    public async Task 无让步接收权限_调让步接口返回403且不回补库存()
+    {
+        var client = factory.CreateClientWithPermissions(
+            "masterdata.view", "masterdata.write",
+            "inbound.view", "inbound.receive", "inbound.inspect",
+            "inventory.view");
+
+        var materialId = await CreateMaterialAsync(client, inspectionExempt: false);
+        var (receiptId, rejectId) = await CreateFullyRejectedAsync(client, materialId);
+
+        var response = await client.PostAsJsonAsync(
+            $"{ReceiptsPath}/{receiptId}/rejections/{rejectId}/concession",
+            new { remark = "越权审批" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+
+        var balances = await BalancesAsync(client, materialId);
+        Assert.Equal(0m, balances.Sum(x => x.OnHand));
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>
         $"{prefix}-{Guid.NewGuid().ToString("N")[..12]}";
+
+    private static async Task<(long ReceiptId, long RejectId)> CreateFullyRejectedAsync(
+        HttpClient client,
+        long materialId)
+    {
+        var receiptId = await CreateReceiptAsync(client, materialId, 10m);
+        await ReceiveAsync(client, receiptId, 10m);
+
+        var start = await client.PostAsync($"{ReceiptsPath}/{receiptId}/lines/1/inspect-start", null);
+        Assert.Equal(HttpStatusCode.NoContent, start.StatusCode);
+
+        var inspect = await client.PostAsJsonAsync($"{ReceiptsPath}/{receiptId}/lines/inspect", new
+        {
+            lineNumber = 1,
+            qualifiedQuantity = 0m,
+            unqualifiedQuantity = 10m,
+            rejectReason = "让步接收测试"
+        });
+        Assert.Equal(HttpStatusCode.OK, inspect.StatusCode);
+
+        var summary = await inspect.Content.ReadFromJsonAsync<InspectionSummary>();
+        Assert.False(string.IsNullOrWhiteSpace(summary!.RejectNo));
+
+        var rejections = await client.GetFromJsonAsync<List<RejectRow>>("/api/inbound/rejections?take=50");
+        var reject = Assert.Single(rejections!, x => x.RejectNo == summary.RejectNo);
+        return (receiptId, reject.Id);
+    }
 
     private static async Task<long> CreateMaterialAsync(HttpClient client, bool inspectionExempt)
     {
@@ -309,6 +388,12 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
     // ── 只读形状 ──────────────────────────────────────
 
     private sealed record CreatedId(long Id);
+
+    private sealed record ConcessionResult(
+        string RejectNo,
+        string InspectionNo,
+        string ApprovedBy,
+        decimal Quantity);
 
     private sealed record InspectionSummary(
         string InspectionNo,

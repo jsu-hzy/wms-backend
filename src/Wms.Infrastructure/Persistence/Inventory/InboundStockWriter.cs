@@ -373,6 +373,101 @@ internal sealed class InboundStockWriter(
         });
     }
 
+    public async Task ConcedeAsync(
+        ConcessionStockRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("让步接收回补数量必须大于 0。");
+        }
+
+        var labelCode = request.LabelCode?.Trim();
+
+        if (string.IsNullOrWhiteSpace(labelCode))
+        {
+            throw new DomainException("让步接收回补必须指定标签码。");
+        }
+
+        var label = await inventoryDb.Labels
+            .FirstOrDefaultAsync(x => x.LabelCode == labelCode, cancellationToken)
+            ?? throw new DomainException($"标签 {labelCode} 不存在，无法让步接收。");
+
+        if (transactions.HasActiveTransaction)
+        {
+            await transactions.EnlistAsync(inventoryDb, cancellationToken);
+            await ApplyConcessionAsync(request, label, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+            await ApplyConcessionAsync(request, label, cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+        });
+    }
+
+    private async Task ApplyConcessionAsync(
+        ConcessionStockRequest request,
+        Label label,
+        CancellationToken cancellationToken)
+    {
+        // 用该标签任意一条余额当"地址模板"：货位、仓库、库区、批次、效期都从它继承。
+        // 质检后待检余额仍存在（OnHand=0），所以模板一定找得到。
+        var template = await inventoryDb.Balances
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.LabelId == label.Id, cancellationToken)
+            ?? throw new DomainException($"标签 {label.LabelCode} 没有库存余额，无法让步接收。");
+
+        var available = await inventoryDb.Balances
+            .FirstOrDefaultAsync(
+                x => x.LabelId == label.Id
+                     && x.LocationId == template.LocationId
+                     && x.Status == InventoryStatus.Available,
+                cancellationToken);
+
+        if (available is null)
+        {
+            available = InventoryBalance.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: template.WarehouseId,
+                zoneId: template.ZoneId,
+                locationId: template.LocationId,
+                batchNo: template.BatchNo,
+                status: InventoryStatus.Available,
+                expiryDate: template.ExpiryDate);
+            inventoryDb.Balances.Add(available);
+        }
+
+        var before = available.OnHand.Value;
+        available.Increase(Quantity.Of(request.Quantity));
+
+        // 复用质检放行流水类型：让步接收在业务上就是"不合格特批放行"，
+        // 新增 MoveType 会要求改数据库 CHECK 约束，代价大于收益；
+        // 具体原因写进 remark，报表和审计仍可区分。
+        inventoryDb.Transactions.Add(InventoryTransaction.Create(
+            labelId: label.Id,
+            materialId: label.MaterialId,
+            warehouseId: available.WarehouseId,
+            zoneId: available.ZoneId,
+            locationId: available.LocationId,
+            moveType: StockMoveType.InspectionPass,
+            quantityDelta: request.Quantity,
+            beforeOnHand: before,
+            sourceType: SourceTypeReceipt,
+            sourceNo: request.SourceNo,
+            balanceId: available.Id == 0 ? null : available.Id,
+            batchNo: label.BatchNo,
+            sourceLineNo: request.SourceLineNo,
+            remark: "让步接收：不合格特批转可用"));
+    }
+
     /// <summary>
     /// 质检的核心写入：待检余额 → 可用余额 / 扣减。
     /// 每次余额变动都配一条流水，这是对账能算出 0 差异的唯一保证。
