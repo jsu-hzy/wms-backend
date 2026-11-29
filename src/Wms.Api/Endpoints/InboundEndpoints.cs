@@ -34,10 +34,28 @@ public static class InboundEndpoints
                 IReceiptOrderQueries queries,
                 byte? status,
                 int? take,
+                int? page,
+                int? pageSize,
                 CancellationToken cancellationToken) =>
             {
-                var size = Math.Clamp(take ?? DefaultTake, 1, MaxTake);
-                return Results.Ok(await queries.ListAsync(status, size, cancellationToken));
+                if (page.HasValue || pageSize.HasValue)
+                {
+                    var currentPage = page ?? 1;
+                    var size = pageSize ?? DefaultTake;
+
+                    if (currentPage < 1 || size is < 1 or > MaxTake)
+                    {
+                        return Results.Problem(
+                            detail: $"page 必须 ≥ 1，pageSize 必须在 1..{MaxTake} 之间。",
+                            statusCode: StatusCodes.Status400BadRequest,
+                            title: "分页参数不合法");
+                    }
+
+                    return Results.Ok(await queries.ListPagedAsync(status, currentPage, size, cancellationToken));
+                }
+
+                var legacySize = Math.Clamp(take ?? DefaultTake, 1, MaxTake);
+                return Results.Ok(await queries.ListAsync(status, legacySize, cancellationToken));
             })
             .WithSummary("收货单列表（按状态筛选）");
 

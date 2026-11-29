@@ -399,6 +399,43 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
         $"{prefix}-{Guid.NewGuid().ToString("N")[..12]}";
 
     /// <summary>建一个免检物料并一次性收货，保证有确定可分配量。</summary>
+    [Fact]
+    public async Task 分页参数超过上限返回400()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var response = await client.GetAsync($"{TasksPath}?page=1&pageSize=5000");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task 分页结果不重叠且total正确()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var first = await client.GetFromJsonAsync<PagedTaskResult>($"{TasksPath}?page=1&pageSize=2");
+        var second = await client.GetFromJsonAsync<PagedTaskResult>($"{TasksPath}?page=2&pageSize=2");
+
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Equal(1, first!.Page);
+        Assert.Equal(2, first.PageSize);
+        Assert.True(first.Total >= 2);
+        Assert.Equal(first.Total, second!.Total);
+
+        var firstIds = first.Items.Select(x => x.Id).ToHashSet();
+        var secondIds = second.Items.Select(x => x.Id).ToHashSet();
+
+        Assert.Empty(firstIds.Intersect(secondIds));
+    }
+
+    private sealed record PagedTaskResult(
+        List<TaskRow> Items,
+        int Page,
+        int PageSize,
+        int Total);
+
     private static async Task<long> CreateStockedMaterialAsync(HttpClient client, decimal quantity) =>
         (await CreateStockedWithLabelAsync(client, quantity)).MaterialId;
 

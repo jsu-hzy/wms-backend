@@ -1,3 +1,4 @@
+using Wms.Contracts.Common;
 using Wms.Contracts.Inbound;
 
 namespace Wms.Application.Inbound;
@@ -71,4 +72,11 @@ public interface IReceiptOrderQueries
 
     /// <summary>列表，按状态筛选。</summary>
     Task<IReadOnlyList<ReceiptOrderDto>> ListAsync(byte? status, int take, CancellationToken cancellationToken);
+
+    /// <summary>分页列表：返回总条数与当前页。</summary>
+    Task<PagedResult<ReceiptOrderDto>> ListPagedAsync(
+        byte? status,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken);
 }

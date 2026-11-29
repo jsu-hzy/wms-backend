@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Wms.Application.Inbound;
+using Wms.Contracts.Common;
 using Wms.Contracts.Inbound;
 using Wms.Domain.Inbound;
 
@@ -48,6 +49,35 @@ internal sealed class ReceiptOrderQueries(InboundDbContext db) : IReceiptOrderQu
             .ToListAsync(cancellationToken);
 
         return orders.Select(Map).ToList();
+    }
+
+    public async Task<PagedResult<ReceiptOrderDto>> ListPagedAsync(
+        byte? status,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var query = _db.ReceiptOrders
+            .AsNoTracking()
+            .Include(x => x.Lines)
+            .AsQueryable();
+
+        if (status.HasValue)
+        {
+            var target = (ReceiptOrderStatus)status.Value;
+            query = query.Where(x => x.Status == target);
+        }
+
+        var total = await query.CountAsync(cancellationToken);
+
+        var orders = await query
+            .OrderByDescending(x => x.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<ReceiptOrderDto>(
+            orders.Select(Map).ToList(), page, pageSize, total);
     }
 
     private static ReceiptOrderDto Map(ReceiptOrder order) => new(

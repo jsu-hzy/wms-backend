@@ -1,3 +1,4 @@
+using Wms.Contracts.Common;
 using Wms.Contracts.Outbound;
 
 namespace Wms.Application.Outbound;
@@ -23,6 +24,15 @@ public interface IOutboundQueries
         long? zoneId,
         IReadOnlyCollection<long> allowedZoneIds,
         int take,
+        CancellationToken cancellationToken);
+
+    /// <summary>拣货任务分页列表：返回总条数与当前页，支持翻页不重叠。</summary>
+    Task<PagedResult<PickTaskDto>> ListPickTasksPagedAsync(
+        byte? status,
+        long? zoneId,
+        IReadOnlyCollection<long> allowedZoneIds,
+        int page,
+        int pageSize,
         CancellationToken cancellationToken);
 
     /// <summary>取任务所属库区，供领取前做越权校验。</summary>

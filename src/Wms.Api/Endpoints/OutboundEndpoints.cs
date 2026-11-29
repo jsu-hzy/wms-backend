@@ -62,6 +62,8 @@ public static class OutboundEndpoints
                 byte? status,
                 long? zoneId,
                 int? take,
+                int? page,
+                int? pageSize,
                 CancellationToken cancellationToken) =>
             {
                 if (!long.TryParse(httpContext.User.FindFirstValue("employee_id"), out var employeeId))
@@ -73,8 +75,28 @@ public static class OutboundEndpoints
                 }
 
                 var allowed = await zoneAccess.GetZoneIdsAsync(employeeId, cancellationToken);
-                var size = Math.Clamp(take ?? 100, 1, 200);
-                return Results.Ok(await queries.ListPickTasksAsync(status, zoneId, allowed, size, cancellationToken));
+
+                // 新分页契约：带 page/pageSize 时返回 { items, page, pageSize, total }；
+                // 不带时保留原来的数组响应，避免一次性打断现有 PDA 页面。
+                if (page.HasValue || pageSize.HasValue)
+                {
+                    var currentPage = page ?? 1;
+                    var size = pageSize ?? 50;
+
+                    if (currentPage < 1 || size is < 1 or > 200)
+                    {
+                        return Results.Problem(
+                            detail: "page 必须 ≥ 1，pageSize 必须在 1..200 之间。",
+                            statusCode: StatusCodes.Status400BadRequest,
+                            title: "分页参数不合法");
+                    }
+
+                    return Results.Ok(await queries.ListPickTasksPagedAsync(
+                        status, zoneId, allowed, currentPage, size, cancellationToken));
+                }
+
+                var legacySize = Math.Clamp(take ?? 100, 1, 200);
+                return Results.Ok(await queries.ListPickTasksAsync(status, zoneId, allowed, legacySize, cancellationToken));
             })
             .WithSummary("拣货任务列表（按状态/库区筛选，PDA 作业用）");
 

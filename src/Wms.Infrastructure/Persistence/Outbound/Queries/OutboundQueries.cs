@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Wms.Application.Outbound;
+using Wms.Contracts.Common;
 using Wms.Contracts.Outbound;
 using Wms.Domain.Outbound;
 
@@ -100,6 +101,54 @@ internal sealed class OutboundQueries(OutboundDbContext db) : IOutboundQueries
                 (byte)task.Status,
                 task.OperatorId))
             .ToList();
+    }
+
+    public async Task<PagedResult<PickTaskDto>> ListPickTasksPagedAsync(
+        byte? status,
+        long? zoneId,
+        IReadOnlyCollection<long> allowedZoneIds,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var query = _db.PickTasks.AsNoTracking()
+            .Where(task => allowedZoneIds.Contains(task.ZoneId));
+
+        if (status.HasValue)
+        {
+            var target = (PickTaskStatus)status.Value;
+            query = query.Where(x => x.Status == target);
+        }
+
+        if (zoneId.HasValue)
+        {
+            query = query.Where(x => x.ZoneId == zoneId.Value);
+        }
+
+        var total = await query.CountAsync(cancellationToken);
+
+        var tasks = await query
+            .OrderByDescending(x => x.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        var items = tasks
+            .Select(task => new PickTaskDto(
+                task.Id,
+                task.TaskNo,
+                task.RequisitionNo,
+                task.ZoneId,
+                task.MaterialId,
+                task.UnitCode,
+                task.RequiredQuantity.Value,
+                task.AllocatedQuantity.Value,
+                task.PickedQuantity.Value,
+                (byte)task.Status,
+                task.OperatorId))
+            .ToList();
+
+        return new PagedResult<PickTaskDto>(items, page, pageSize, total);
     }
 
     public async Task<long?> GetPickTaskZoneIdAsync(
