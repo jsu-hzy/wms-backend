@@ -47,7 +47,9 @@ internal sealed class ReceiptOrderCommands(
     {
         await CommandValidation.EnsureValidAsync(createValidator, request, cancellationToken);
 
-        var receiptNo = request.ReceiptNo.Trim();
+        var receiptNo = string.IsNullOrWhiteSpace(request.ReceiptNo)
+            ? await _numbers.NextAsync("RECEIPT", cancellationToken)
+            : request.ReceiptNo.Trim();
 
         // 单号由 NumberingRule 原子生成，唯一索引是最后一道保险；
         // 这里提前查一次只是为了给出人能看懂的提示

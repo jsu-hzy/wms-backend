@@ -14,8 +14,8 @@ public sealed class CreateReceiptOrderRequestValidator : AbstractValidator<Creat
 {
     public CreateReceiptOrderRequestValidator()
     {
+        // 单号允许留空：留空时由服务端按 NumberingRule 生成，客户端不再负责取号
         RuleFor(x => x.ReceiptNo)
-            .NotEmpty().WithMessage("收货单号不能为空。")
             .MaximumLength(32).WithMessage("收货单号不能超过 32 个字符。");
 
         RuleFor(x => x.WarehouseId).GreaterThan(0).WithMessage("必须指定收货仓库。");

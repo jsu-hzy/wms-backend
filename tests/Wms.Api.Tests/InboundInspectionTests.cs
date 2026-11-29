@@ -322,6 +322,31 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
         Assert.Equal("api-test-user", createdBy);
     }
 
+    [Fact]
+    public async Task 收货单号留空时由服务端按规则生成()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+        var materialId = await CreateMaterialAsync(client, inspectionExempt: true);
+
+        var warehouses = await client.GetFromJsonAsync<List<WarehouseRow>>("/api/master-data/warehouses");
+        var partners = await client.GetFromJsonAsync<List<PartnerRow>>("/api/master-data/partners?partnerType=1");
+
+        var response = await client.PostAsJsonAsync(ReceiptsPath, new
+        {
+            warehouseId = warehouses!.First(x => !x.IsVirtual).Id,
+            sourceType = 1,
+            supplierId = partners!.First().Id,
+            lines = new[] { new { materialId, unitCode = "KG", expectedQuantity = 3m } }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var id = (await response.Content.ReadFromJsonAsync<CreatedId>())!.Id;
+
+        var detail = await client.GetFromJsonAsync<ReceiptWithNoRow>($"{ReceiptsPath}/{id}");
+        Assert.StartsWith("RC", detail!.ReceiptNo);
+        Assert.True(detail.ReceiptNo.Length > 8);
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>

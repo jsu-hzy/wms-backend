@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Wms.Application.Common;
 using Wms.Application.Outbound;
 using Wms.Contracts.Outbound;
 using Wms.Domain.Common;
@@ -17,19 +18,18 @@ namespace Wms.Infrastructure.Persistence.Outbound.Commands;
 internal sealed class RequisitionCommands(
     OutboundDbContext db,
     IOutboundStockWriter stockWriter,
-    ITransactionCoordinator transactions) : IRequisitionCommands
+    ITransactionCoordinator transactions,
+    INumberGenerator numbers) : IRequisitionCommands
 {
     private readonly OutboundDbContext _db = db;
     private readonly IOutboundStockWriter _stockWriter = stockWriter;
+    private readonly INumberGenerator _numbers = numbers;
 
     public async Task<long> CreateAsync(CreateRequisitionRequest request, CancellationToken cancellationToken)
     {
-        var requisitionNo = request.RequisitionNo?.Trim();
-
-        if (string.IsNullOrWhiteSpace(requisitionNo))
-        {
-            throw new DomainException("要料单号不能为空。");
-        }
+        var requisitionNo = string.IsNullOrWhiteSpace(request.RequisitionNo)
+            ? await _numbers.NextAsync("REQ", cancellationToken)
+            : request.RequisitionNo.Trim();
 
         if (request.Lines is null || request.Lines.Count == 0)
         {

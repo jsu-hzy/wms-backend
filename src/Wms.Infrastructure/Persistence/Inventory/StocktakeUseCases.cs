@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Wms.Application.Common;
 using Wms.Application.Inventory;
 using Wms.Application.Stocktake;
 using Wms.Contracts.Stocktake;
@@ -24,21 +25,20 @@ internal sealed class StocktakeUseCases(
     InventoryDbContext db,
     MasterDataDbContext masterData,
     IStocktakeStockWriter stockWriter,
-    ICurrentUserProvider currentUser) : IStocktakeUseCases
+    ICurrentUserProvider currentUser,
+    INumberGenerator numbers) : IStocktakeUseCases
 {
     private readonly InventoryDbContext _db = db;
     private readonly MasterDataDbContext _masterData = masterData;
     private readonly IStocktakeStockWriter _stockWriter = stockWriter;
     private readonly ICurrentUserProvider _currentUser = currentUser;
+    private readonly INumberGenerator _numbers = numbers;
 
     public async Task<long> CreatePlanAsync(CreateStocktakePlanRequest request, CancellationToken cancellationToken)
     {
-        var planNo = request.PlanNo?.Trim();
-
-        if (string.IsNullOrWhiteSpace(planNo))
-        {
-            throw new DomainException("盘点计划单号不能为空。");
-        }
+        var planNo = string.IsNullOrWhiteSpace(request.PlanNo)
+            ? await _numbers.NextAsync("STOCK", cancellationToken)
+            : request.PlanNo.Trim();
 
         if (await _db.StocktakePlans.AnyAsync(x => x.PlanNo == planNo, cancellationToken))
         {
