@@ -7,6 +7,8 @@ using Wms.Contracts.Inbound;
 using Wms.Contracts.Inventory;
 using Wms.Domain.Common;
 using Wms.Domain.Inbound;
+using Wms.Domain.MasterData;
+using Wms.Infrastructure.Persistence.Inventory;
 using Wms.Infrastructure.Persistence.MasterData;
 using Wms.Infrastructure.Persistence.MasterData.Commands;
 using Wms.Infrastructure.Persistence.Transactions;
@@ -23,6 +25,7 @@ namespace Wms.Infrastructure.Persistence.Inbound.Commands;
 internal sealed class ReceiptOrderCommands(
     InboundDbContext db,
     MasterDataDbContext masterData,
+    InventoryDbContext inventoryDb,
     IInboundStockWriter stockWriter,
     ITransactionCoordinator transactions,
     INumberGenerator numbers,
@@ -32,6 +35,7 @@ internal sealed class ReceiptOrderCommands(
 {
     private readonly InboundDbContext _db = db;
     private readonly MasterDataDbContext _masterData = masterData;
+    private readonly InventoryDbContext _inventory = inventoryDb;
     private readonly IInboundStockWriter _stockWriter = stockWriter;
     private readonly INumberGenerator _numbers = numbers;
 
@@ -358,13 +362,17 @@ internal sealed class ReceiptOrderCommands(
                 SourceLineNo: lineNumber),
             cancellationToken);
 
+        var recommendedLocationId = await RecommendLocationAsync(
+            result.FromLocationId, line.MaterialId, putawayQuantity, cancellationToken);
+
         var task = PutawayTask.Create(
             taskNo,
             order.Id,
             result.LabelId,
             line.MaterialId,
             Quantity.Of(putawayQuantity),
-            result.FromLocationId);
+            result.FromLocationId,
+            recommendedLocationId);
 
         // 目标货位就是实际执行位置（推荐位置当前不参与，留字段给后续推荐算法）
         task.Complete(targetLocationId, operatorId: null, DateTime.Now);
@@ -374,6 +382,79 @@ internal sealed class ReceiptOrderCommands(
         await scope.CommitAsync(cancellationToken);
 
         return new PutawayResultDto(taskNo, result.FromLocationId, targetLocationId, putawayQuantity);
+    }
+
+    /// <summary>
+    /// 生成上架任务时固化系统推荐货位。
+    ///
+    /// 规则与上架校验保持一致：同仓、启用、存储区/拣货区、容量够、专位不混放；
+    /// 在此基础上优先推荐已经放过同物料的货位，减少后续找货路径。
+    /// 没有合适的候选就返回 null —— 现场仍可由操作员指定，系统不强行塞一个错误建议。
+    /// </summary>
+    private async Task<long?> RecommendLocationAsync(
+        long fromLocationId,
+        long materialId,
+        decimal quantity,
+        CancellationToken cancellationToken)
+    {
+        var warehouseId = await (
+            from location in _masterData.Locations.AsNoTracking()
+            join zone in _masterData.Zones.AsNoTracking() on location.ZoneId equals zone.Id
+            where location.Id == fromLocationId
+            select (long?)zone.WarehouseId).FirstOrDefaultAsync(cancellationToken);
+
+        if (warehouseId is null)
+        {
+            return null;
+        }
+
+        var candidates = await (
+            from location in _masterData.Locations.AsNoTracking()
+            join zone in _masterData.Zones.AsNoTracking() on location.ZoneId equals zone.Id
+            where location.IsActive
+               && zone.IsActive
+               && zone.WarehouseId == warehouseId.Value
+               && location.Id != fromLocationId
+               && (zone.ZoneType == ZoneType.Storage || zone.ZoneType == ZoneType.Picking)
+            select new
+            {
+                location.Id,
+                location.IsMixAllowed,
+                location.MaxCapacity,
+                location.PickSequence
+            }).ToListAsync(cancellationToken);
+
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        var candidateIds = candidates.Select(x => x.Id).ToList();
+        var balances = await _inventory.Balances.AsNoTracking()
+            .Where(x => candidateIds.Contains(x.LocationId))
+            .Select(x => new { x.LocationId, x.MaterialId, x.OnHand })
+            .ToListAsync(cancellationToken);
+
+        return candidates
+            .Select(candidate =>
+            {
+                var rows = balances.Where(x => x.LocationId == candidate.Id).ToList();
+                var occupied = rows.Sum(x => x.OnHand.Value);
+                var capacity = candidate.MaxCapacity.Value;
+                var hasSameMaterial = rows.Any(x => x.MaterialId == materialId && x.OnHand.Value > 0m);
+                var hasOtherMaterial = rows.Any(x => x.MaterialId != materialId && x.OnHand.Value > 0m);
+
+                var eligible = (capacity <= 0m || occupied + quantity <= capacity)
+                    && (candidate.IsMixAllowed || !hasOtherMaterial);
+
+                return new { candidate, eligible, hasSameMaterial };
+            })
+            .Where(x => x.eligible)
+            .OrderByDescending(x => x.hasSameMaterial)
+            .ThenBy(x => x.candidate.PickSequence)
+            .ThenBy(x => x.candidate.Id)
+            .Select(x => (long?)x.candidate.Id)
+            .FirstOrDefault();
     }
 
     public async Task CancelAsync(long id, CancellationToken cancellationToken)

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Wms.Infrastructure.Persistence.Inbound;
 
 namespace Wms.Api.Tests;
 
@@ -54,6 +57,13 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
         Assert.NotEqual(target, result.FromLocationId);
         Assert.Equal(target, result.ToLocationId);
         Assert.Equal(8m, result.Quantity);
+
+        // 推荐货位必须在生成任务时固化，不能等到扫码再算（否则结果会随库存漂移）
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<InboundDbContext>();
+        var task = await db.PutawayTasks.AsNoTracking().SingleAsync(x => x.TaskNo == result.TaskNo);
+        Assert.NotNull(task.RecommendedLocationId);
+        Assert.NotEqual(result.FromLocationId, task.RecommendedLocationId.Value);
 
         var balances = await BalancesAsync(client, materialId);
 
