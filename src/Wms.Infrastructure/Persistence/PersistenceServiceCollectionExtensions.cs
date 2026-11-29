@@ -106,6 +106,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IPartnerCommands, PartnerCommands>();
         services.AddScoped<IOrganizationCommands, OrganizationCommands>();
         services.AddScoped<IEmployeeCommands, EmployeeCommands>();
+        services.AddScoped<IEmployeeZoneAccess, EmployeeZoneAccess>();
         services.AddScoped<IUnitConversionCommands, UnitConversionCommands>();
 
         return services;

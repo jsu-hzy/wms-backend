@@ -83,6 +83,19 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
             throw new InvalidOperationException(
                 $"测试宿主连到了 [{actual}]，不是 [{TestDatabaseName}]。拒绝继续，避免写脏开发库。");
         }
+
+        // 测试令牌固定 employee_id=1。用例会动态新建库区，这里每次建客户端都把
+        // 员工 1 补绑到当前所有库区，避免"数据权限正确过滤掉新库区"导致用例假失败。
+        using var bind = connection.CreateCommand();
+        bind.CommandText = """
+            INSERT dbo.EmployeeZone (EmployeeId, ZoneId)
+            SELECT 1, z.Id
+            FROM dbo.Zone z
+            WHERE NOT EXISTS (
+                SELECT 1 FROM dbo.EmployeeZone ez
+                WHERE ez.EmployeeId = 1 AND ez.ZoneId = z.Id);
+            """;
+        bind.ExecuteNonQuery();
     }
 
     private static string ResolveTestConnectionString()

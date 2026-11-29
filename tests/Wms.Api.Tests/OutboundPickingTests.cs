@@ -449,8 +449,22 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
 
     private static async Task<List<TaskRow>> TasksOfAsync(HttpClient client, string requisitionNo)
     {
-        var tasks = await client.GetFromJsonAsync<List<TaskRow>>($"{TasksPath}?take=200");
-        return tasks!.Where(x => x.RequisitionNo == requisitionNo).ToList();
+        // 测试库会累积历史任务，单一状态可能超过 take=200 把目标任务截掉；
+        // 按状态分别取再合并，保证刚创建/刚提交的任务一定在结果里。
+        var tasks = new List<TaskRow>();
+
+        foreach (var status in new byte[] { 1, 2, 3, 4 })
+        {
+            var rows = await client.GetFromJsonAsync<List<TaskRow>>(
+                $"{TasksPath}?take=200&status={status}");
+
+            tasks.AddRange(rows!);
+        }
+
+        return tasks
+            .Where(x => x.RequisitionNo == requisitionNo)
+            .DistinctBy(x => x.Id)
+            .ToList();
     }
 
     private static async Task PickAsync(HttpClient client, long taskId, decimal quantity)

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Wms.Application.MasterData;
 using Wms.Application.Outbound;
 using Wms.Contracts.Outbound;
 
@@ -55,14 +56,25 @@ public static class OutboundEndpoints
             .WithSummary("要料单列表（按状态筛选）");
 
         group.MapGet("/pick-tasks", async (
+                HttpContext httpContext,
                 IOutboundQueries queries,
+                IEmployeeZoneAccess zoneAccess,
                 byte? status,
                 long? zoneId,
                 int? take,
                 CancellationToken cancellationToken) =>
             {
+                if (!long.TryParse(httpContext.User.FindFirstValue("employee_id"), out var employeeId))
+                {
+                    return Results.Problem(
+                        detail: "当前账号未绑定员工，无法查看拣货任务。",
+                        statusCode: StatusCodes.Status422UnprocessableEntity,
+                        title: "业务规则不允许该操作");
+                }
+
+                var allowed = await zoneAccess.GetZoneIdsAsync(employeeId, cancellationToken);
                 var size = Math.Clamp(take ?? 100, 1, 200);
-                return Results.Ok(await queries.ListPickTasksAsync(status, zoneId, size, cancellationToken));
+                return Results.Ok(await queries.ListPickTasksAsync(status, zoneId, allowed, size, cancellationToken));
             })
             .WithSummary("拣货任务列表（按状态/库区筛选，PDA 作业用）");
 
@@ -80,6 +92,8 @@ public static class OutboundEndpoints
                 long id,
                 HttpContext httpContext,
                 IPickTaskCommands commands,
+                IOutboundQueries queries,
+                IEmployeeZoneAccess zoneAccess,
                 CancellationToken cancellationToken) =>
             {
                 // 操作人取自令牌里的 employee_id，不再接受客户端传参：
@@ -93,6 +107,23 @@ public static class OutboundEndpoints
                         detail: "当前账号未绑定员工，无法领取任务。请先在「员工」里绑定账号后再作业。",
                         statusCode: StatusCodes.Status422UnprocessableEntity,
                         title: "业务规则不允许该操作");
+                }
+
+                var taskZoneId = await queries.GetPickTaskZoneIdAsync(id, cancellationToken);
+
+                if (taskZoneId is null)
+                {
+                    return Results.NotFound();
+                }
+
+                var allowed = await zoneAccess.GetZoneIdsAsync(operatorId, cancellationToken);
+
+                if (!allowed.Contains(taskZoneId.Value))
+                {
+                    return Results.Problem(
+                        detail: "该任务不在当前账号绑定的库区内，不能领取。",
+                        statusCode: StatusCodes.Status403Forbidden,
+                        title: "越权操作");
                 }
 
                 await commands.ClaimAsync(id, operatorId, cancellationToken);

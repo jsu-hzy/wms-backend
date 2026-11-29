@@ -62,10 +62,12 @@ internal sealed class OutboundQueries(OutboundDbContext db) : IOutboundQueries
     public async Task<IReadOnlyList<PickTaskDto>> ListPickTasksAsync(
         byte? status,
         long? zoneId,
+        IReadOnlyCollection<long> allowedZoneIds,
         int take,
         CancellationToken cancellationToken)
     {
-        var query = _db.PickTasks.AsNoTracking();
+        var query = _db.PickTasks.AsNoTracking()
+            .Where(task => allowedZoneIds.Contains(task.ZoneId));
 
         if (status.HasValue)
         {
@@ -99,4 +101,13 @@ internal sealed class OutboundQueries(OutboundDbContext db) : IOutboundQueries
                 task.OperatorId))
             .ToList();
     }
+
+    public async Task<long?> GetPickTaskZoneIdAsync(
+        long taskId,
+        CancellationToken cancellationToken) =>
+        await _db.PickTasks
+            .AsNoTracking()
+            .Where(task => task.Id == taskId)
+            .Select(task => (long?)task.ZoneId)
+            .FirstOrDefaultAsync(cancellationToken);
 }

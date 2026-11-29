@@ -17,10 +17,14 @@ public interface IOutboundQueries
         int take,
         CancellationToken cancellationToken);
 
-    /// <summary>拣货任务列表，可按状态与库区筛选。</summary>
+    /// <summary>拣货任务列表，按员工可作业库区与可选状态/库区筛选。</summary>
     Task<IReadOnlyList<PickTaskDto>> ListPickTasksAsync(
         byte? status,
         long? zoneId,
+        IReadOnlyCollection<long> allowedZoneIds,
         int take,
         CancellationToken cancellationToken);
+
+    /// <summary>取任务所属库区，供领取前做越权校验。</summary>
+    Task<long?> GetPickTaskZoneIdAsync(long taskId, CancellationToken cancellationToken);
 }
