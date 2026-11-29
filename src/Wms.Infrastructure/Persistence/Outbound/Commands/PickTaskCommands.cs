@@ -40,23 +40,59 @@ internal sealed class PickTaskCommands(
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task ScanAsync(long id, decimal quantity, string? labelCode, CancellationToken cancellationToken)
+    public async Task ScanAsync(
+        long id,
+        decimal quantity,
+        string? labelCode,
+        long? operatorId,
+        CancellationToken cancellationToken)
     {
         var task = await LoadAsync(id, cancellationToken);
+        var result = PickTaskScanResult.Success;
+        string? failReason = null;
 
         // 校验放在累加之前：扫错标签不能让已拣数量先加一次，
-        // 否则重扫正确标签就会超额（数量已经脏了，状态却看不出来）
+        // 否则重扫正确标签就会超额（数量已经脏了，状态却看不出来）。
+        // 但校验失败也要落一条 PickTaskScan —— "扫了没反应"必须有据可查。
         if (!string.IsNullOrWhiteSpace(labelCode))
         {
-            await _stockWriter.EnsureScannableAsync(
-                task.MaterialId,
-                task.ZoneId,
-                labelCode,
-                cancellationToken);
+            try
+            {
+                await _stockWriter.EnsureScannableAsync(
+                    task.MaterialId,
+                    task.ZoneId,
+                    labelCode,
+                    cancellationToken);
+            }
+            catch (DomainException ex)
+            {
+                result = PickTaskScanResult.Failed;
+                failReason = ex.Message;
+            }
         }
 
-        task.Scan(Quantity.Of(quantity));
+        if (result == PickTaskScanResult.Success)
+        {
+            task.Scan(Quantity.Of(quantity));
+        }
+
+        _db.PickTaskScans.Add(PickTaskScan.Create(
+            pickTaskId: task.Id,
+            labelId: null,
+            labelCode: labelCode,
+            locationId: null,
+            scannedQuantity: quantity,
+            scanResult: result,
+            failReason: failReason,
+            operatorId: operatorId,
+            scannedAt: DateTime.Now));
+
         await _db.SaveChangesAsync(cancellationToken);
+
+        if (result == PickTaskScanResult.Failed)
+        {
+            throw new DomainException(failReason!);
+        }
     }
 
     public async Task SubmitAsync(long id, CancellationToken cancellationToken)

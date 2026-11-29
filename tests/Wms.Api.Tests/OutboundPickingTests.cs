@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Wms.Application.Outbound;
 using Wms.Infrastructure.Persistence.Inventory;
+using Wms.Infrastructure.Persistence.Outbound;
 
 namespace Wms.Api.Tests;
 
@@ -227,6 +228,20 @@ public sealed class OutboundPickingTests(WmsApiFactory factory) : IClassFixture<
             $"{TasksPath}/{task.Id}/scan?quantity=5&labelCode={stockA.LabelCode}", null);
 
         Assert.Equal(HttpStatusCode.NoContent, rightLabel.StatusCode);
+
+        // 成功和失败两次扫码都要落库，并且操作人取自令牌（不是请求参数）
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<OutboundDbContext>();
+        var scans = await db.PickTaskScans.AsNoTracking()
+            .Where(x => x.PickTaskId == task.Id)
+            .OrderBy(x => x.Id)
+            .ToListAsync();
+
+        Assert.Equal(2, scans.Count);
+        Assert.Equal(2, (byte)scans[0].ScanResult);
+        Assert.Equal(1, (byte)scans[1].ScanResult);
+        Assert.All(scans, x => Assert.Equal(1L, x.OperatorId));
+        Assert.Equal(stockB.LabelCode, scans[0].LabelCode);
     }
 
     [Fact]

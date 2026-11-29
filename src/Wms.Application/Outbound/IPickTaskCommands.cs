@@ -18,8 +18,14 @@ public interface IPickTaskCommands
     /// <param name="id">任务 Id。</param>
     /// <param name="quantity">本次扫码数量。</param>
     /// <param name="labelCode">扫到的标签码；传了就校验物料/效期/库区/可用，不传只校验数量（兼容旧调用）。</param>
+    /// <param name="operatorId">操作人（员工 Id），取自登录令牌，写进扫码记录。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    Task ScanAsync(long id, decimal quantity, string? labelCode, CancellationToken cancellationToken);
+    Task ScanAsync(
+        long id,
+        decimal quantity,
+        string? labelCode,
+        long? operatorId,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// 提交拣货：扣减库存并推进任务到待发货。

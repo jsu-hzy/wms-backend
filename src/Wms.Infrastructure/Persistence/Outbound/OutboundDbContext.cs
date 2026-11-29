@@ -22,6 +22,9 @@ public sealed class OutboundDbContext(DbContextOptions<OutboundDbContext> option
     /// <summary>要料单行。</summary>
     public DbSet<RequisitionOrderLine> RequisitionOrderLines => Set<RequisitionOrderLine>();
 
+    /// <summary>拣货扫码记录（成功与失败都留痕）。</summary>
+    public DbSet<PickTaskScan> PickTaskScans => Set<PickTaskScan>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -29,5 +32,6 @@ public sealed class OutboundDbContext(DbContextOptions<OutboundDbContext> option
         modelBuilder.ApplyConfiguration(new PickTaskConfiguration());
         modelBuilder.ApplyConfiguration(new RequisitionOrderConfiguration());
         modelBuilder.ApplyConfiguration(new RequisitionOrderLineConfiguration());
+        modelBuilder.ApplyConfiguration(new PickTaskScanConfiguration());
     }
 }

@@ -114,10 +114,15 @@ public static class OutboundEndpoints
                 long id,
                 decimal quantity,
                 string? labelCode,
+                HttpContext httpContext,
                 IPickTaskCommands commands,
                 CancellationToken cancellationToken) =>
             {
-                await commands.ScanAsync(id, quantity, labelCode, cancellationToken);
+                // 操作人取自令牌：和领取任务一样，不能由客户端传别人工号
+                var raw = httpContext.User.FindFirstValue("employee_id");
+                long? operatorId = long.TryParse(raw, out var parsed) ? parsed : null;
+
+                await commands.ScanAsync(id, quantity, labelCode, operatorId, cancellationToken);
                 return Results.NoContent();
             })
             .WithSummary("扫码拣货（可传 labelCode 校验物料/效期/库区）");
