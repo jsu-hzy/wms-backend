@@ -92,6 +92,7 @@ async function submitDialog(): Promise<void> {
 
   try {
     const lineNumber = currentLine.value.lineNumber;
+    let successMessage = '操作成功';
 
     if (dialogKind.value === 'receive') {
       await receiveLine(receiptId, {
@@ -107,11 +108,12 @@ async function submitDialog(): Promise<void> {
         ElMessage.warning('请选择上架目标货位');
         return;
       }
-      await putawayLine(receiptId, lineNumber, form.targetLocationId);
+      const result = await putawayLine(receiptId, lineNumber, form.targetLocationId);
+      successMessage = `上架成功：${result.taskNo}（${result.quantity}）`;
     }
 
     dialogVisible.value = false;
-    ElMessage.success('操作成功');
+    ElMessage.success(successMessage);
     await load();
   } catch (error) {
     // 422 的字段级错误就地显示在弹窗里，整体提示放顶部

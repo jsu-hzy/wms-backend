@@ -197,7 +197,7 @@ public sealed class ApiWritePathSuccessTests(WmsApiFactory factory) : IClassFixt
         var putaway = await client.PostAsync(
             $"{ReceiptsPath}/{id}/lines/1/putaway?targetLocationId={targetLocationId}",
             null);
-        Assert.Equal(HttpStatusCode.NoContent, putaway.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, putaway.StatusCode);
 
         var detail = await client.GetFromJsonAsync<ReceiptDetail>($"{ReceiptsPath}/{id}");
         Assert.Equal(4, detail!.Status);                  // 4 = 已完成

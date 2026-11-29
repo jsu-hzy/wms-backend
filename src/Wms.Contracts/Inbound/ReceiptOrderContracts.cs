@@ -153,3 +153,16 @@ public sealed record RejectOrderDto(
 /// <param name="Target">2 已退回供应商 / 3 已报废。</param>
 /// </summary>
 public sealed record HandleRejectRequest(byte Target);
+
+/// <summary>
+/// 上架结果摘要：让调用方不必再查上架任务表才知道这次搬了什么。
+/// </summary>
+/// <param name="TaskNo">上架任务号。</param>
+/// <param name="FromLocationId">实际移出的货位。</param>
+/// <param name="ToLocationId">实际移入的货位。</param>
+/// <param name="Quantity">本次上架数量。</param>
+public sealed record PutawayResultDto(
+    string TaskNo,
+    long FromLocationId,
+    long ToLocationId,
+    decimal Quantity);

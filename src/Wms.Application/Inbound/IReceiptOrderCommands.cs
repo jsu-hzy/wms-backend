@@ -47,7 +47,7 @@ public interface IReceiptOrderCommands
     /// 上架：把该行已合格的货从收货暂存位移到目标货位，并生成上架任务记录。
     /// 只有「合格」状态的行允许上架 —— 不合格品上架等于把不良品混进可用库存。
     /// </summary>
-    Task PutawayLineAsync(long id, int lineNumber, long targetLocationId, CancellationToken cancellationToken);
+    Task<PutawayResultDto> PutawayLineAsync(long id, int lineNumber, long targetLocationId, CancellationToken cancellationToken);
 
     /// <summary>取消单据。只有「待收货」状态允许。</summary>
     Task CancelAsync(long id, CancellationToken cancellationToken);

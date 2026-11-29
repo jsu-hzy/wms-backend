@@ -124,12 +124,23 @@ export async function submitInspection(
   });
 }
 
+/** 上架结果：任务号 + 实际移出/移入货位 + 数量。 */
+export interface PutawayResult {
+  taskNo: string;
+  fromLocationId: number;
+  toLocationId: number;
+  quantity: number;
+}
+
 export async function putawayLine(
   receiptId: number,
   lineNumber: number,
   targetLocationId: number
-): Promise<void> {
-  await http.post(`/inbound/receipts/${receiptId}/lines/${lineNumber}/putaway`, null, {
-    params: { targetLocationId }
-  });
+): Promise<PutawayResult> {
+  const { data } = await http.post<PutawayResult>(
+    `/inbound/receipts/${receiptId}/lines/${lineNumber}/putaway`,
+    null,
+    { params: { targetLocationId } }
+  );
+  return data;
 }

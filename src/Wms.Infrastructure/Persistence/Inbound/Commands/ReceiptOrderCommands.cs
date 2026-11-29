@@ -302,7 +302,7 @@ internal sealed class ReceiptOrderCommands(
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task PutawayLineAsync(long id, int lineNumber, long targetLocationId, CancellationToken cancellationToken)
+    public async Task<PutawayResultDto> PutawayLineAsync(long id, int lineNumber, long targetLocationId, CancellationToken cancellationToken)
     {
         var order = await LoadAsync(id, cancellationToken);
         var line = order.GetLine(lineNumber);
@@ -372,6 +372,8 @@ internal sealed class ReceiptOrderCommands(
 
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
+
+        return new PutawayResultDto(taskNo, result.FromLocationId, targetLocationId, putawayQuantity);
     }
 
     public async Task CancelAsync(long id, CancellationToken cancellationToken)

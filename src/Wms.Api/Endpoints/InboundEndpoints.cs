@@ -122,8 +122,8 @@ public static class InboundEndpoints
                 IReceiptOrderCommands commands,
                 CancellationToken cancellationToken) =>
             {
-                await commands.PutawayLineAsync(id, lineNumber, targetLocationId, cancellationToken);
-                return Results.NoContent();
+                var result = await commands.PutawayLineAsync(id, lineNumber, targetLocationId, cancellationToken);
+                return Results.Ok(result);
             })
             .WithSummary("上架：把合格行从收货暂存位移到目标货位（同时写两条库存流水）");
 

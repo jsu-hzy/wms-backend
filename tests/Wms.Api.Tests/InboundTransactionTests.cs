@@ -85,7 +85,7 @@ public sealed class InboundTransactionTests(WmsApiFactory factory) : IClassFixtu
 
         // 期望恰好一个成功：另一个被行版本/幂等/状态校验挡下（422）。
         // 两个都失败说明校验太严，两个都成功说明并发保护失效 —— 都要报出来。
-        var succeeded = responses.Count(r => r.StatusCode == HttpStatusCode.NoContent);
+        var succeeded = responses.Count(r => r.StatusCode == HttpStatusCode.OK);
 
         Assert.True(
             succeeded == 1,

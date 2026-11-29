@@ -21,6 +21,8 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
     private const byte StatusAvailable = 1;
     private const byte StatusInspection = 2;
 
+    private sealed record PutawayResult(string TaskNo, long FromLocationId, long ToLocationId, decimal Quantity);
+
     private static readonly string[] AllPermissions =
     [
         "masterdata.view", "masterdata.write",
@@ -44,7 +46,14 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
             $"{ReceiptsPath}/{receiptId}/lines/1/putaway?targetLocationId={target}",
             null);
 
-        Assert.Equal(HttpStatusCode.NoContent, putaway.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, putaway.StatusCode);
+
+        var result = await putaway.Content.ReadFromJsonAsync<PutawayResult>();
+        Assert.NotNull(result);
+        Assert.StartsWith("PA-", result.TaskNo);
+        Assert.NotEqual(target, result.FromLocationId);
+        Assert.Equal(target, result.ToLocationId);
+        Assert.Equal(8m, result.Quantity);
 
         var balances = await BalancesAsync(client, materialId);
 
@@ -110,7 +119,7 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
             $"{ReceiptsPath}/{receiptA}/lines/1/putaway?targetLocationId={single}",
             null);
 
-        Assert.Equal(HttpStatusCode.NoContent, firstPutaway.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, firstPutaway.StatusCode);
 
         var materialB = await CreateMaterialAsync(client);
         var receiptB = await CreateReceiptAsync(client, materialB, 2m);
@@ -142,7 +151,7 @@ public sealed class InboundPutawayTests(WmsApiFactory factory) : IClassFixture<W
         var url = $"{ReceiptsPath}/{receiptId}/lines/1/putaway?targetLocationId={target}";
 
         var first = await client.PostAsync(url, null);
-        Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
         var again = await client.PostAsync(url, null);
 
