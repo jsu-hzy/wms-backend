@@ -42,6 +42,9 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     /// <summary>库存快照。</summary>
     public DbSet<InventorySnapshot> InventorySnapshots => Set<InventorySnapshot>();
 
+    /// <summary>审计日志。</summary>
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("dbo");
@@ -54,5 +57,6 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         modelBuilder.ApplyConfiguration(new StocktakeTaskConfiguration());
         modelBuilder.ApplyConfiguration(new StocktakeLineConfiguration());
         modelBuilder.ApplyConfiguration(new InventorySnapshotConfiguration());
+        modelBuilder.ApplyConfiguration(new AuditLogConfiguration());
     }
 }

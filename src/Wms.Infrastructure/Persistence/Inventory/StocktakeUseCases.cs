@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Wms.Application.Inventory;
 using Wms.Application.Stocktake;
@@ -22,11 +23,13 @@ namespace Wms.Infrastructure.Persistence.Inventory;
 internal sealed class StocktakeUseCases(
     InventoryDbContext db,
     MasterDataDbContext masterData,
-    IStocktakeStockWriter stockWriter) : IStocktakeUseCases
+    IStocktakeStockWriter stockWriter,
+    ICurrentUserProvider currentUser) : IStocktakeUseCases
 {
     private readonly InventoryDbContext _db = db;
     private readonly MasterDataDbContext _masterData = masterData;
     private readonly IStocktakeStockWriter _stockWriter = stockWriter;
+    private readonly ICurrentUserProvider _currentUser = currentUser;
 
     public async Task<long> CreatePlanAsync(CreateStocktakePlanRequest request, CancellationToken cancellationToken)
     {
@@ -332,6 +335,28 @@ internal sealed class StocktakeUseCases(
         foreach (var line in plan.AllLines.Where(line => line.CountedQuantity is not null))
         {
             line.MarkPosted();
+        }
+
+        // 差异行必须留下审计：三个月后要能回答"这 5 件是谁盘、谁过账、从多少改到多少"
+        var operatorName = _currentUser.UserName;
+        var now = DateTime.Now;
+
+        foreach (var line in diffLines)
+        {
+            _db.AuditLogs.Add(AuditLog.Create(
+                entityName: "StocktakeLine",
+                entityId: line.Id.ToString(),
+                actionType: AuditActionType.Update,
+                oldValue: JsonSerializer.Serialize(new { Book = line.BookQuantity.Value }),
+                newValue: JsonSerializer.Serialize(new
+                {
+                    Counted = line.CountedQuantity?.Value,
+                    Recheck = line.RecheckQuantity?.Value
+                }),
+                operatorId: null,
+                operatorName: operatorName,
+                ipAddress: null,
+                occurredAt: now));
         }
 
         plan.Complete(DateTime.Now);

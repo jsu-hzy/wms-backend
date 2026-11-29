@@ -237,7 +237,9 @@ public static class PersistenceServiceCollectionExtensions
         this IServiceCollection services,
         string connectionString)
     {
-        services.AddDbContext<OutboundDbContext>(options =>
+        services.TryAddScoped<AuditSaveChangesInterceptor>();
+
+        services.AddDbContext<OutboundDbContext>((serviceProvider, options) =>
         {
             options.UseSqlServer(connectionString, sql =>
             {
@@ -249,6 +251,8 @@ public static class PersistenceServiceCollectionExtensions
                 // 保留重试只会让每次写库都炸，所以这里显式不启用。
                 // 代价：瞬时故障不再自动重试，由上层按业务错误处理并重试整个请求。
             });
+
+            options.AddInterceptors(serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>());
         });
 
         services.AddScoped<IRequisitionCommands, RequisitionCommands>();
