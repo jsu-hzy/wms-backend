@@ -72,3 +72,26 @@ test('清掉 token 后访问受保护页面会被踢回登录页', async ({ page
 
   await expect(page).toHaveURL(/\/login/);
 });
+
+test('不勾记住我时 token 只存 sessionStorage，关掉标签页后失效', async ({ page, context }) => {
+  await page.goto('/login');
+  await page.getByPlaceholder('请输入用户名').fill(USER);
+  await page.getByPlaceholder('请输入密码').fill(PASSWORD);
+  // Element Plus 的真实 input 是隐藏的，点可见 label 才会触发 v-model
+  await page.locator('.el-checkbox').filter({ hasText: '记住我' }).click();
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page).toHaveURL(/\/master-data\/materials/);
+
+  const stored = await page.evaluate(() => ({
+    local: localStorage.getItem('wms.token'),
+    session: sessionStorage.getItem('wms.token')
+  }));
+  expect(stored.local).toBeNull();
+  expect(stored.session).toBeTruthy();
+
+  // sessionStorage 是“每个标签页各一份”：新标签页不会继承原标签页的登录态。
+  const anotherTab = await context.newPage();
+  await anotherTab.goto('/master-data/materials');
+  await expect(anotherTab).toHaveURL(/\/login/);
+  await anotherTab.close();
+});
