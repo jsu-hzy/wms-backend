@@ -199,7 +199,7 @@ D:\01-DevEnv\dotnet10\dotnet.exe test  Wms.slnx --nologo   # 通过 176 / 失败
 # 一条命令跑完后端验收：构建 + 测试 + 对账 + 报表
 powershell -ExecutionPolicy Bypass -File tools\verify.ps1
 
-# 前端：构建 + 18 条 E2E（自动起停前后端）
+# 前端：构建 + 19 条 E2E（自动起停前后端）
 cd web; npm run build
 cd ..
 

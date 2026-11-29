@@ -16,8 +16,26 @@ const http = axios.create({
 
 export const TOKEN_KEY = 'wms.token';
 
+/** 读 token：优先长期存储，没有再读当前标签页的临时存储。 */
+export function readToken(): string {
+  return localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY) ?? '';
+}
+
+/** 保存 token：先清两边，再按“记住我”只写其中一边，避免旧 token 残留。 */
+export function saveToken(token: string, remember: boolean): void {
+  localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
+  (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
+}
+
+/** 退出/401：两边都清，防止“以为退出了其实另一个存储里还有”。 */
+export function clearToken(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
+}
+
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = readToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -30,7 +48,7 @@ http.interceptors.response.use(
     const status = error.response?.status;
 
     if (status === 401) {
-      localStorage.removeItem(TOKEN_KEY);
+      clearToken();
       // 用 location 而不是 router：拦截器里 import router 会形成循环依赖
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';

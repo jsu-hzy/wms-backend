@@ -8,7 +8,7 @@ const auth = useAuthStore();
 const router = useRouter();
 const route = useRoute();
 
-const form = reactive({ userName: '', password: '' });
+const form = reactive({ userName: '', password: '', remember: true });
 const fieldErrors = ref<Record<string, string[]>>({});
 const formError = ref('');
 const loading = ref(false);
@@ -20,7 +20,7 @@ async function submit(): Promise<void> {
   loading.value = true;
 
   try {
-    await auth.login(form.userName, form.password);
+    await auth.login(form.userName, form.password, form.remember);
     const redirect = (route.query.redirect as string) || '/';
     await router.replace(redirect);
   } catch (error) {
@@ -61,6 +61,10 @@ async function submit(): Promise<void> {
           <div v-for="msg in fieldErrors.password ?? fieldErrors.Password ?? []" :key="msg" class="login__field-error">
             {{ msg }}
           </div>
+        </el-form-item>
+
+        <el-form-item>
+          <el-checkbox v-model="form.remember">记住我</el-checkbox>
         </el-form-item>
 
         <el-button type="primary" class="login__submit" :loading="loading" @click="submit">登录</el-button>

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { login as loginApi, fetchCurrentUser } from '@/api/auth';
-import { TOKEN_KEY } from '@/api/http';
+import { readToken, saveToken, clearToken } from '@/api/http';
 
 /**
  * 登录态。
@@ -10,7 +10,7 @@ import { TOKEN_KEY } from '@/api/http';
  * 后端对每个写操作都做了权限点校验，改前端改不出权限。
  */
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref(localStorage.getItem(TOKEN_KEY) ?? '');
+  const token = ref(readToken());
   const userName = ref('');
   const displayName = ref('');
   const permissions = ref<string[]>([]);
@@ -22,16 +22,16 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.includes(permission);
   }
 
-  async function login(account: string, password: string): Promise<void> {
+  async function login(account: string, password: string, remember = true): Promise<void> {
     const result = await loginApi(account, password);
     token.value = result.token;
-    localStorage.setItem(TOKEN_KEY, result.token);
+    saveToken(result.token, remember);
     userName.value = result.userName;
     displayName.value = result.displayName;
     permissions.value = result.permissions;
   }
 
-  /** 刷新页面后补回用户信息（token 在 localStorage，权限点不在） */
+  /** 刷新页面后补回用户信息（token 可能在 localStorage 或 sessionStorage，权限点不在） */
   async function loadProfile(): Promise<void> {
     const me = await fetchCurrentUser();
     userName.value = me.userName;
@@ -44,7 +44,7 @@ export const useAuthStore = defineStore('auth', () => {
     userName.value = '';
     displayName.value = '';
     permissions.value = [];
-    localStorage.removeItem(TOKEN_KEY);
+    clearToken();
   }
 
   return { token, userName, displayName, permissions, isLoggedIn, has, login, loadProfile, logout };
