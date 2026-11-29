@@ -412,6 +412,279 @@ internal sealed class InboundStockWriter(
         });
     }
 
+    public Task FreezeAsync(StockStatusRequest request, CancellationToken cancellationToken) =>
+        ChangeStatusAsync(
+            request,
+            InventoryStatus.Available,
+            InventoryStatus.Frozen,
+            StockMoveType.Freeze,
+            "冻结：可用转冻结",
+            cancellationToken);
+
+    public Task UnfreezeAsync(StockStatusRequest request, CancellationToken cancellationToken) =>
+        ChangeStatusAsync(
+            request,
+            InventoryStatus.Frozen,
+            InventoryStatus.Available,
+            StockMoveType.Unfreeze,
+            "解冻：冻结转可用",
+            cancellationToken);
+
+    public Task TransferAsync(StockTransferRequest request, CancellationToken cancellationToken) =>
+        MoveToLocationAsync(
+            request,
+            InventoryStatus.Available,
+            InventoryStatus.Available,
+            StockMoveType.Transfer,
+            "库内移库",
+            cancellationToken);
+
+    public Task ReceiveFromTransitAsync(StockTransferRequest request, CancellationToken cancellationToken) =>
+        MoveToLocationAsync(
+            request,
+            InventoryStatus.InTransit,
+            InventoryStatus.Available,
+            StockMoveType.ReceiveFromTransit,
+            "接收确认：在途转可用",
+            cancellationToken);
+
+    private async Task ExecuteWriteAsync(Func<CancellationToken, Task> write, CancellationToken cancellationToken)
+    {
+        if (transactions.HasActiveTransaction)
+        {
+            await transactions.EnlistAsync(inventoryDb, cancellationToken);
+            await write(cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        var strategy = inventoryDb.Database.CreateExecutionStrategy();
+
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
+            await write(cancellationToken);
+            await inventoryDb.SaveChangesAsync(cancellationToken);
+            await scope.CommitAsync(cancellationToken);
+        });
+    }
+
+    private async Task<Label> RequireLabelAsync(string? labelCode, CancellationToken cancellationToken)
+    {
+        var code = labelCode?.Trim();
+
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            throw new DomainException("库存状态迁移必须指定标签码。");
+        }
+
+        return await inventoryDb.Labels.FirstOrDefaultAsync(x => x.LabelCode == code, cancellationToken)
+            ?? throw new DomainException($"标签 {code} 不存在，无法做库存状态迁移。");
+    }
+
+    private async Task ChangeStatusAsync(
+        StockStatusRequest request,
+        InventoryStatus from,
+        InventoryStatus to,
+        StockMoveType moveType,
+        string remark,
+        CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("库存状态迁移数量必须大于 0。");
+        }
+
+        var label = await RequireLabelAsync(request.LabelCode, cancellationToken);
+
+        await ExecuteWriteAsync(
+            ct => ApplyChangeStatusAsync(request, label, from, to, moveType, remark, ct),
+            cancellationToken);
+    }
+
+    private async Task ApplyChangeStatusAsync(
+        StockStatusRequest request,
+        Label label,
+        InventoryStatus from,
+        InventoryStatus to,
+        StockMoveType moveType,
+        string remark,
+        CancellationToken cancellationToken)
+    {
+        var source = await inventoryDb.Balances
+            .FirstOrDefaultAsync(x => x.LabelId == label.Id && x.Status == from, cancellationToken)
+            ?? throw new DomainException($"标签 {label.LabelCode} 没有 {from} 状态的余额，无法迁移。");
+
+        if (source.OnHand.Value < request.Quantity)
+        {
+            throw new DomainException($"标签 {label.LabelCode} 的 {from} 余额只有 {source.OnHand.Value}，不足以迁移 {request.Quantity}。");
+        }
+
+        var target = await inventoryDb.Balances
+            .FirstOrDefaultAsync(
+                x => x.LabelId == label.Id
+                     && x.LocationId == source.LocationId
+                     && x.Status == to,
+                cancellationToken);
+
+        if (target is null)
+        {
+            target = InventoryBalance.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: source.WarehouseId,
+                zoneId: source.ZoneId,
+                locationId: source.LocationId,
+                batchNo: source.BatchNo,
+                status: to,
+                expiryDate: source.ExpiryDate);
+            inventoryDb.Balances.Add(target);
+        }
+
+        var sourceBefore = source.OnHand.Value;
+        source.Decrease(Quantity.Of(request.Quantity));
+
+        inventoryDb.Transactions.Add(InventoryTransaction.Create(
+            labelId: label.Id,
+            materialId: label.MaterialId,
+            warehouseId: source.WarehouseId,
+            zoneId: source.ZoneId,
+            locationId: source.LocationId,
+            moveType: moveType,
+            quantityDelta: -request.Quantity,
+            beforeOnHand: sourceBefore,
+            sourceType: SourceTypeReceipt,
+            sourceNo: request.SourceNo,
+            balanceId: source.Id,
+            batchNo: label.BatchNo,
+            sourceLineNo: request.SourceLineNo,
+            remark: $"{remark}：转出"));
+
+        var targetBefore = target.OnHand.Value;
+        target.Increase(Quantity.Of(request.Quantity));
+
+        inventoryDb.Transactions.Add(InventoryTransaction.Create(
+            labelId: label.Id,
+            materialId: label.MaterialId,
+            warehouseId: target.WarehouseId,
+            zoneId: target.ZoneId,
+            locationId: target.LocationId,
+            moveType: moveType,
+            quantityDelta: request.Quantity,
+            beforeOnHand: targetBefore,
+            sourceType: SourceTypeReceipt,
+            sourceNo: request.SourceNo,
+            balanceId: target.Id == 0 ? null : target.Id,
+            batchNo: label.BatchNo,
+            sourceLineNo: request.SourceLineNo,
+            remark: $"{remark}：转入"));
+    }
+
+    private async Task MoveToLocationAsync(
+        StockTransferRequest request,
+        InventoryStatus from,
+        InventoryStatus to,
+        StockMoveType moveType,
+        string remark,
+        CancellationToken cancellationToken)
+    {
+        if (request.Quantity <= 0m)
+        {
+            throw new DomainException("库存迁移数量必须大于 0。");
+        }
+
+        var label = await RequireLabelAsync(request.LabelCode, cancellationToken);
+
+        await ExecuteWriteAsync(
+            ct => ApplyMoveToLocationAsync(request, label, from, to, moveType, remark, ct),
+            cancellationToken);
+    }
+
+    private async Task ApplyMoveToLocationAsync(
+        StockTransferRequest request,
+        Label label,
+        InventoryStatus from,
+        InventoryStatus to,
+        StockMoveType moveType,
+        string remark,
+        CancellationToken cancellationToken)
+    {
+        var source = await inventoryDb.Balances
+            .FirstOrDefaultAsync(x => x.LabelId == label.Id && x.Status == from, cancellationToken)
+            ?? throw new DomainException($"标签 {label.LabelCode} 没有 {from} 状态的余额，无法迁移。");
+
+        if (source.OnHand.Value < request.Quantity)
+        {
+            throw new DomainException($"标签 {label.LabelCode} 的 {from} 余额只有 {source.OnHand.Value}，不足以迁移 {request.Quantity}。");
+        }
+
+        var targetSlot = await ResolveLocationAsync(request.ToLocationId, cancellationToken);
+
+        if (targetSlot.LocationId == source.LocationId && to == source.Status)
+        {
+            throw new DomainException("目标货位与源货位相同，货没有移动，不能记为迁移。");
+        }
+
+        var target = await inventoryDb.Balances
+            .FirstOrDefaultAsync(
+                x => x.LabelId == label.Id
+                     && x.LocationId == targetSlot.LocationId
+                     && x.Status == to,
+                cancellationToken);
+
+        if (target is null)
+        {
+            target = InventoryBalance.Create(
+                labelId: label.Id,
+                materialId: label.MaterialId,
+                warehouseId: targetSlot.WarehouseId,
+                zoneId: targetSlot.ZoneId,
+                locationId: targetSlot.LocationId,
+                batchNo: source.BatchNo,
+                status: to,
+                expiryDate: source.ExpiryDate);
+            inventoryDb.Balances.Add(target);
+        }
+
+        var sourceBefore = source.OnHand.Value;
+        source.Decrease(Quantity.Of(request.Quantity));
+
+        inventoryDb.Transactions.Add(InventoryTransaction.Create(
+            labelId: label.Id,
+            materialId: label.MaterialId,
+            warehouseId: source.WarehouseId,
+            zoneId: source.ZoneId,
+            locationId: source.LocationId,
+            moveType: moveType,
+            quantityDelta: -request.Quantity,
+            beforeOnHand: sourceBefore,
+            sourceType: SourceTypeReceipt,
+            sourceNo: request.SourceNo,
+            balanceId: source.Id,
+            batchNo: label.BatchNo,
+            sourceLineNo: request.SourceLineNo,
+            remark: $"{remark}：转出"));
+
+        var targetBefore = target.OnHand.Value;
+        target.Increase(Quantity.Of(request.Quantity));
+
+        inventoryDb.Transactions.Add(InventoryTransaction.Create(
+            labelId: label.Id,
+            materialId: label.MaterialId,
+            warehouseId: target.WarehouseId,
+            zoneId: target.ZoneId,
+            locationId: target.LocationId,
+            moveType: moveType,
+            quantityDelta: request.Quantity,
+            beforeOnHand: targetBefore,
+            sourceType: SourceTypeReceipt,
+            sourceNo: request.SourceNo,
+            balanceId: target.Id == 0 ? null : target.Id,
+            batchNo: label.BatchNo,
+            sourceLineNo: request.SourceLineNo,
+            remark: $"{remark}：转入"));
+    }
+
     private async Task ApplyConcessionAsync(
         ConcessionStockRequest request,
         Label label,

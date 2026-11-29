@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Wms.Application.Inventory;
+using Wms.Contracts.Inventory;
 using Wms.Infrastructure.Persistence.Inventory;
 
 namespace Wms.Api.Tests;
@@ -25,6 +27,7 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
 
     private const byte StatusAvailable = 1;
     private const byte StatusInspection = 2;
+    private const byte StatusFrozen = 3;
 
     private static readonly string[] AllPermissions =
     [
@@ -253,6 +256,38 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
         Assert.Equal(0m, balances.Sum(x => x.OnHand));
     }
 
+    [Fact]
+    public async Task 库存状态迁移_冻结与解冻只改状态不改总量()
+    {
+        var client = factory.CreateClientWithPermissions(AllPermissions);
+
+        var materialId = await CreateMaterialAsync(client, inspectionExempt: false);
+        var receiptId = await CreateReceiptAsync(client, materialId, 10m);
+        await ReceiveAsync(client, receiptId, 10m);
+        await InspectAsync(client, receiptId, 10m, 0m);
+
+        var receipt = await client.GetFromJsonAsync<ReceiptWithNoRow>($"{ReceiptsPath}/{receiptId}");
+        var labelCode = $"{receipt!.ReceiptNo}-1";
+
+        using var scope = factory.Services.CreateScope();
+        var writer = scope.ServiceProvider.GetRequiredService<IInboundStockWriter>();
+
+        await writer.FreezeAsync(new StockStatusRequest(labelCode, 4m, "TEST-FREEZE"), CancellationToken.None);
+
+        var frozen = await BalancesAsync(client, materialId);
+        Assert.Equal(6m, frozen.Where(x => x.Status == StatusAvailable).Sum(x => x.OnHand));
+        Assert.Equal(4m, frozen.Where(x => x.Status == StatusFrozen).Sum(x => x.OnHand));
+
+        await writer.UnfreezeAsync(new StockStatusRequest(labelCode, 4m, "TEST-UNFREEZE"), CancellationToken.None);
+
+        var unfrozen = await BalancesAsync(client, materialId);
+        Assert.Equal(10m, unfrozen.Where(x => x.Status == StatusAvailable).Sum(x => x.OnHand));
+        Assert.Equal(0m, unfrozen.Where(x => x.Status == StatusFrozen).Sum(x => x.OnHand));
+
+        var reconcile = await client.GetFromJsonAsync<ReconcileRow>("/api/inventory/reconcile");
+        Assert.Equal(0, reconcile!.MismatchCount);
+    }
+
     // ── 辅助 ──────────────────────────────────────────
 
     private static string UniqueCode(string prefix) =>
@@ -388,6 +423,8 @@ public sealed class InboundInspectionTests(WmsApiFactory factory) : IClassFixtur
     // ── 只读形状 ──────────────────────────────────────
 
     private sealed record CreatedId(long Id);
+
+    private sealed record ReceiptWithNoRow(long Id, string ReceiptNo);
 
     private sealed record ConcessionResult(
         string RejectNo,

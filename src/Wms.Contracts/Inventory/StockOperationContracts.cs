@@ -86,3 +86,27 @@ public sealed record ConcessionStockRequest(
     decimal Quantity,
     string SourceNo,
     int? SourceLineNo = null);
+
+/// <summary>库存状态迁移请求（冻结/解冻/接收在途）。</summary>
+/// <param name="LabelCode">标签码。</param>
+/// <param name="Quantity">迁移数量。</param>
+/// <param name="SourceNo">来源单号（写流水追溯）。</param>
+/// <param name="SourceLineNo">来源行号。</param>
+public sealed record StockStatusRequest(
+    string LabelCode,
+    decimal Quantity,
+    string SourceNo,
+    int? SourceLineNo = null);
+
+/// <summary>货位/仓库迁移请求（库内移库、在途接收）。</summary>
+/// <param name="LabelCode">标签码。</param>
+/// <param name="Quantity">迁移数量。</param>
+/// <param name="ToLocationId">目标货位。</param>
+/// <param name="SourceNo">来源单号。</param>
+/// <param name="SourceLineNo">来源行号。</param>
+public sealed record StockTransferRequest(
+    string LabelCode,
+    decimal Quantity,
+    long ToLocationId,
+    string SourceNo,
+    int? SourceLineNo = null);

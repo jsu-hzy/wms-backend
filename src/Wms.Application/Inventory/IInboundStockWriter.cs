@@ -48,4 +48,16 @@ public interface IInboundStockWriter
     /// 让步接收回补：把质检时扣掉的不合格量重新计入可用余额，并写一条可追溯流水。
     /// </summary>
     Task ConcedeAsync(ConcessionStockRequest request, CancellationToken cancellationToken);
+
+    /// <summary>冻结：可用 → 冻结，现存量不变。</summary>
+    Task FreezeAsync(StockStatusRequest request, CancellationToken cancellationToken);
+
+    /// <summary>解冻：冻结 → 可用，现存量不变。</summary>
+    Task UnfreezeAsync(StockStatusRequest request, CancellationToken cancellationToken);
+
+    /// <summary>库内移库：只改货位，不改状态与总量。</summary>
+    Task TransferAsync(StockTransferRequest request, CancellationToken cancellationToken);
+
+    /// <summary>接收确认：在途 → 指定收货货位的可用库存。</summary>
+    Task ReceiveFromTransitAsync(StockTransferRequest request, CancellationToken cancellationToken);
 }
