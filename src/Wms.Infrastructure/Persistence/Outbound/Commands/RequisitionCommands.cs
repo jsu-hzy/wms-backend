@@ -70,6 +70,11 @@ internal sealed class RequisitionCommands(
                 index + 1))
             .ToList();
 
+        // 建单 + 分配 + 生成任务三者包在一个事务里：
+        // 以前是"先分配库存、再保存单据、失败了补偿释放"，进程在补偿前崩掉就会留下孤儿占用。
+        // 现在任一环节失败都整体回滚，不留补偿窗口。
+        await using var scope = await transactions.BeginAsync(_db, cancellationToken);
+
         var results = await _stockWriter.AllocateBatchAsync(allocateRequests, cancellationToken);
 
         // 批量分配按请求顺序返回，直接用下标回写 ——
@@ -81,33 +86,8 @@ internal sealed class RequisitionCommands(
 
         order.MarkAllocated();
 
-        try
-        {
-            _db.RequisitionOrders.Add(order);
-            await _db.SaveChangesAsync(cancellationToken);
-        }
-        catch
-        {
-            // 补偿：库存已经占成功了，但单据没落库。若不处理，就留下"有占用、无单据"的孤儿占用，
-            // 那批货会一直显示"被占用"，直到有人手工排查。
-            //
-            // 为什么不用分布式事务一步到位？
-            // 两个上下文是不同的 DbConnection，跨连接共享事务要么走 TransactionScope（同库也可能被
-            // 提升为 DTC，运维成本高），要么把库存表塞进出库上下文（破坏域边界）。
-            // 补偿式方案把不一致窗口压缩到"分配成功到 SaveChanges 失败之间"，并且可被
-            // 对账/巡检发现；代价是进程在此刻崩溃时仍可能残留孤儿占用。
-            try
-            {
-                await _stockWriter.ReleaseAsync(order.RequisitionNo, cancellationToken);
-            }
-            catch
-            {
-                // 补偿失败不能让原始异常被覆盖 —— 上层要看到"单据保存失败"这个根因，
-                // 残留的占用会由对账报告暴露出来。
-            }
-
-            throw;
-        }
+        _db.RequisitionOrders.Add(order);
+        await _db.SaveChangesAsync(cancellationToken);
 
         // 按「行 × 库区」拆拣货任务：
         // 一条要料行可能从两个库区的货位各占一部分，而任务单是派给"某个库区的人"的。
@@ -147,6 +127,8 @@ internal sealed class RequisitionCommands(
         {
             await _db.SaveChangesAsync(cancellationToken);
         }
+
+        await scope.CommitAsync(cancellationToken);
 
         return order.Id;
     }

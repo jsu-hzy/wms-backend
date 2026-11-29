@@ -4,6 +4,7 @@ using Wms.Domain.Common;
 using Wms.Domain.Inventory;
 using Wms.Domain.MasterData;
 using Wms.Infrastructure.Persistence.MasterData;
+using Wms.Infrastructure.Persistence.Transactions;
 
 namespace Wms.Infrastructure.Persistence.Inventory;
 
@@ -19,8 +20,11 @@ namespace Wms.Infrastructure.Persistence.Inventory;
 /// </summary>
 internal sealed class OutboundStockWriter(
     InventoryDbContext inventoryDb,
-    MasterDataDbContext masterDataDb) : IOutboundStockWriter
+    MasterDataDbContext masterDataDb,
+    ITransactionCoordinator transactions) : IOutboundStockWriter
 {
+    private readonly ITransactionCoordinator _transactions = transactions;
+
     public async Task<AllocateResult> AllocateAsync(AllocateRequest request, CancellationToken cancellationToken)
     {
         if (request.Quantity <= 0m)
@@ -63,6 +67,23 @@ internal sealed class OutboundStockWriter(
 
         try
         {
+            // 建单链路已经开了环境事务：这里必须加入同一个事务，
+            // 否则"占用成功、单据失败"时外层回滚不到库存，仍会留下孤儿占用。
+            if (_transactions.HasActiveTransaction)
+            {
+                await _transactions.EnlistAsync(inventoryDb, cancellationToken);
+
+                var enlisted = new List<AllocateResult>(requests.Count);
+
+                foreach (var request in requests)
+                {
+                    enlisted.Add(await AllocateCoreAsync(request, cancellationToken));
+                }
+
+                await inventoryDb.SaveChangesAsync(cancellationToken);
+                return enlisted;
+            }
+
             return await strategy.ExecuteAsync(async () =>
             {
                 await using var scope = await inventoryDb.Database.BeginTransactionAsync(cancellationToken);
