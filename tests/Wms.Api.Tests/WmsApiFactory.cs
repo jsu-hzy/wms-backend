@@ -6,6 +6,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Wms.Api.Security;
@@ -52,11 +53,18 @@ public sealed class WmsApiFactory : WebApplicationFactory<JwtOptions>
     static WmsApiFactory()
     {
         Environment.SetEnvironmentVariable("ConnectionStrings__WmsDb", TestConnectionString.Value);
+
+        // 后台任务不能在测试库上跑：否则 57 条 API 用例执行期间可能被每日维护改库，
+        // 出现"随机红、重跑又绿"。测试直接调 runner 验证逻辑，不走调度。
+        Environment.SetEnvironmentVariable("Maintenance__Enabled", "false");
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Test");
+
+        // 测试需要按 TraceId 检查日志作用域；provider 只写内存队列，不碰全局静态日志状态。
+        builder.ConfigureLogging(logging => logging.AddProvider(TestLogSink.Provider));
     }
 
     /// <summary>

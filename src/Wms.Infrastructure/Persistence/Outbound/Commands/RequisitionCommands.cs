@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Wms.Application.Common;
 using Wms.Application.Outbound;
 using Wms.Contracts.Outbound;
@@ -19,11 +20,15 @@ internal sealed class RequisitionCommands(
     OutboundDbContext db,
     IOutboundStockWriter stockWriter,
     ITransactionCoordinator transactions,
-    INumberGenerator numbers) : IRequisitionCommands
+    INumberGenerator numbers,
+    ICurrentUserProvider currentUser,
+    ILogger<RequisitionCommands> logger) : IRequisitionCommands
 {
     private readonly OutboundDbContext _db = db;
     private readonly IOutboundStockWriter _stockWriter = stockWriter;
     private readonly INumberGenerator _numbers = numbers;
+    private readonly ICurrentUserProvider _currentUser = currentUser;
+    private readonly ILogger<RequisitionCommands> _logger = logger;
 
     public async Task<long> CreateAsync(CreateRequisitionRequest request, CancellationToken cancellationToken)
     {
@@ -177,6 +182,16 @@ internal sealed class RequisitionCommands(
 
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "发货转在途 单号={OrderNo} 行={LineNo} 物料={MaterialCode} 数量={Qty} 从={FromLocation} 到={ToLocation} 操作人={OperatorId}",
+            order.RequisitionNo,
+            "-",
+            "-",
+            order.TotalRequestedQuantity.Value,
+            $"仓库{order.WarehouseId}",
+            "在途仓",
+            _currentUser.UserName);
     }
 
     public async Task<RequisitionDto?> GetAsync(long id, CancellationToken cancellationToken)

@@ -20,8 +20,14 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
 
-// ProblemDetails 是 RFC 9457 定义的错误响应格式，前端可以用同一套逻辑处理所有错误
-builder.Services.AddProblemDetails();
+// ProblemDetails 是 RFC 9457 定义的错误响应格式，前端可以用同一套逻辑处理所有错误。
+// 统一在扩展字段挂 traceId：422 / 409 / 500 三类错误都由这一处覆盖，
+// 不去 GlobalExceptionHandler 里逐个 new ProblemDetails 加，避免漏掉某一类。
+builder.Services.AddProblemDetails(options =>
+{
+    options.CustomizeProblemDetails = context =>
+        context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+});
 
 // 全局异常处理：DomainException → 422，其他 → 500
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
@@ -46,6 +52,14 @@ builder.Services.AddOutboundPersistence(connectionString);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserProvider, HttpContextCurrentUserProvider>();
 builder.Services.AddHostedService<Wms.Api.Outbox.OutboxDispatcher>();
+
+// 每日维护在测试宿主里必须关闭（WmsApiFactory 设 Maintenance__Enabled=false），
+// 否则后台任务会在用例运行期间改测试库，症状是用例随机红、重跑又绿。
+if (builder.Configuration.GetValue("Maintenance:Enabled", false))
+{
+    builder.Services.AddHostedService<Wms.Api.Maintenance.DailyMaintenanceWorker>();
+}
+
 builder.Services.AddSingleton<ITokenIssuer, JwtTokenIssuer>();
 
 // 必须显式 Configure：JwtTokenIssuer 通过 IOptions<JwtOptions> 拿配置，
@@ -120,7 +134,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 var app = builder.Build();
 
 // ── 中间件管道区 ──────────────────────────────────────────────
-// 顺序有讲究：异常处理必须放在最外层，才能兜住后面所有环节抛出的异常
+// 顺序有讲究：异常处理必须放在最外层，才能兜住后面所有环节抛出的异常。
+// TraceId 又在异常处理之前：否则异常处理器打的日志落在作用域之外，串不起来。
+app.UseMiddleware<RequestContextMiddleware>();
 
 app.UseExceptionHandler();
 

@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Wms.Application.Outbound;
 using Wms.Domain.Common;
 using Wms.Domain.Outbound;
+using Wms.Infrastructure.Persistence.MasterData;
 using Wms.Infrastructure.Persistence.Transactions;
 
 namespace Wms.Infrastructure.Persistence.Outbound.Commands;
@@ -18,11 +20,15 @@ namespace Wms.Infrastructure.Persistence.Outbound.Commands;
 /// </summary>
 internal sealed class PickTaskCommands(
     OutboundDbContext db,
+    MasterDataDbContext masterData,
     IOutboundStockWriter stockWriter,
-    ITransactionCoordinator transactions) : IPickTaskCommands
+    ITransactionCoordinator transactions,
+    ILogger<PickTaskCommands> logger) : IPickTaskCommands
 {
     private readonly OutboundDbContext _db = db;
+    private readonly MasterDataDbContext _masterData = masterData;
     private readonly IOutboundStockWriter _stockWriter = stockWriter;
+    private readonly ILogger<PickTaskCommands> _logger = logger;
 
     public async Task ClaimAsync(long id, long operatorId, CancellationToken cancellationToken)
     {
@@ -103,6 +109,8 @@ internal sealed class PickTaskCommands(
         // 反过来会出现"库存已扣、任务却因为状态不符提交失败"——货出了账没变
         task.Submit();
 
+        var materialCode = await MaterialCodeAsync(task.MaterialId, cancellationToken);
+
         // 从这里开始一个事务：任务状态 + 库存扣减 + 剩余释放 + 单据回写
         await using var scope = await transactions.BeginAsync(_db, cancellationToken);
 
@@ -138,7 +146,25 @@ internal sealed class PickTaskCommands(
 
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "拣货提交 单号={OrderNo} 行={LineNo} 物料={MaterialCode} 数量={Qty} 从={FromLocation} 到={ToLocation} 操作人={OperatorId}",
+            task.TaskNo,
+            task.RequisitionOrderLineNo?.ToString() ?? "-",
+            materialCode,
+            task.PickedQuantity.Value,
+            "-",
+            "-",
+            task.OperatorId?.ToString() ?? "-");
     }
+
+    private async Task<string> MaterialCodeAsync(long materialId, CancellationToken cancellationToken) =>
+        await _masterData.Materials
+            .AsNoTracking()
+            .Where(x => x.Id == materialId)
+            .Select(x => x.MaterialCode)
+            .FirstOrDefaultAsync(cancellationToken)
+        ?? "-";
 
     private async Task<PickTask> LoadAsync(long id, CancellationToken cancellationToken) =>
         await _db.PickTasks.FirstOrDefaultAsync(x => x.Id == id, cancellationToken)

@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Wms.Application.Common;
 using Wms.Application.Inbound;
 using Wms.Application.Inventory;
@@ -31,6 +32,7 @@ internal sealed class ReceiptOrderCommands(
     ITransactionCoordinator transactions,
     INumberGenerator numbers,
     IIdempotencyStore idempotency,
+    ILogger<ReceiptOrderCommands> logger,
     IValidator<CreateReceiptOrderRequest> createValidator,
     IValidator<ReceiveLineRequest> receiveValidator,
     IValidator<SubmitInspectionRequest> inspectionValidator) : IReceiptOrderCommands
@@ -42,6 +44,7 @@ internal sealed class ReceiptOrderCommands(
     private readonly IInboundStockWriter _stockWriter = stockWriter;
     private readonly INumberGenerator _numbers = numbers;
     private readonly IIdempotencyStore _idempotency = idempotency;
+    private readonly ILogger<ReceiptOrderCommands> _logger = logger;
 
     public async Task<long> CreateAsync(CreateReceiptOrderRequest request, CancellationToken cancellationToken)
     {
@@ -84,6 +87,8 @@ internal sealed class ReceiptOrderCommands(
         await CommandValidation.EnsureValidAsync(receiveValidator, request, cancellationToken);
 
         var order = await LoadAsync(id, cancellationToken);
+        var line = order.GetLine(request.LineNumber);
+        var materialCode = await MaterialCodeAsync(line.MaterialId, cancellationToken);
 
         // 点收会同时推进单据状态，逻辑在聚合内部，避免"行收了单没变"的矛盾状态
         order.ReceiveLine(
@@ -108,8 +113,8 @@ internal sealed class ReceiptOrderCommands(
             await _stockWriter.ReceiveInAsync(
                 new ReceiveInRequest(
                     LabelCode: $"{order.ReceiptNo}-{request.LineNumber}",
-                    MaterialId: order.GetLine(request.LineNumber).MaterialId,
-                    UnitCode: order.GetLine(request.LineNumber).UnitCode,
+                    MaterialId: line.MaterialId,
+                    UnitCode: line.UnitCode,
                     Quantity: stockableQuantity,
                     WarehouseId: order.WarehouseId,
                     BatchNo: request.BatchNo,
@@ -124,6 +129,16 @@ internal sealed class ReceiptOrderCommands(
 
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "收货点收 单号={OrderNo} 行={LineNo} 物料={MaterialCode} 数量={Qty} 从={FromLocation} 到={ToLocation} 操作人={OperatorId}",
+            order.ReceiptNo,
+            request.LineNumber,
+            materialCode,
+            request.ReceivedQuantity,
+            "-",
+            "-",
+            _currentUser.UserName);
     }
 
     public async Task StartInspectionAsync(long id, int lineNumber, CancellationToken cancellationToken)
@@ -143,6 +158,7 @@ internal sealed class ReceiptOrderCommands(
 
         var order = await LoadAsync(id, cancellationToken);
         var line = order.GetLine(request.LineNumber);
+        var materialCode = await MaterialCodeAsync(line.MaterialId, cancellationToken);
 
         // 同一行重复提交质检：直接返回第一次的结果，不重复回写库存也不重复开拒收单
         var cached = await _idempotency.TryGetAsync<InspectionResultDto>(
@@ -227,6 +243,16 @@ internal sealed class ReceiptOrderCommands(
 
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "质检提交 单号={OrderNo} 行={LineNo} 物料={MaterialCode} 数量={Qty} 从={FromLocation} 到={ToLocation} 操作人={OperatorId}",
+            order.ReceiptNo,
+            request.LineNumber,
+            materialCode,
+            $"合格{qualified.Value}/不合格{unqualified.Value}",
+            "-",
+            "-",
+            _currentUser.UserName);
 
         return result;
     }
@@ -439,11 +465,14 @@ internal sealed class ReceiptOrderCommands(
 
         // 免检物料没有质检环节：收货即为可用，允许从「已收」直接上架。
         // 需检物料仍必须质检出结果 —— 否则不合格品会被一起搬进正式货位。
-        var inspectionExempt = await _masterData.Materials
+        var material = await _masterData.Materials
             .AsNoTracking()
             .Where(x => x.Id == line.MaterialId)
-            .Select(x => x.IsInspectionExempt)
+            .Select(x => new { x.IsInspectionExempt, x.MaterialCode })
             .FirstOrDefaultAsync(cancellationToken);
+
+        var inspectionExempt = material?.IsInspectionExempt == true;
+        var materialCode = material?.MaterialCode ?? "-";
 
         // 上架数量：需检行只上架**合格量**，免检行上架「实收 − 现场拒收」。
         // 取「实收 − 拒收」是 R04：部分合格 8/2 时会把 2 件不合格品一起搬进正式位。
@@ -509,6 +538,16 @@ internal sealed class ReceiptOrderCommands(
 
         await _db.SaveChangesAsync(cancellationToken);
         await scope.CommitAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "上架 单号={OrderNo} 行={LineNo} 物料={MaterialCode} 数量={Qty} 从={FromLocation} 到={ToLocation} 操作人={OperatorId}",
+            order.ReceiptNo,
+            lineNumber,
+            materialCode,
+            putawayQuantity,
+            result.FromLocationId,
+            targetLocationId,
+            _currentUser.UserName);
 
         return putawayResult;
     }
@@ -593,6 +632,15 @@ internal sealed class ReceiptOrderCommands(
         order.Cancel();
         await _db.SaveChangesAsync(cancellationToken);
     }
+
+    /// <summary>日志只记业务标识，物料编码查不到时用 "-"，不阻断业务。</summary>
+    private async Task<string> MaterialCodeAsync(long materialId, CancellationToken cancellationToken) =>
+        await _masterData.Materials
+            .AsNoTracking()
+            .Where(x => x.Id == materialId)
+            .Select(x => x.MaterialCode)
+            .FirstOrDefaultAsync(cancellationToken)
+        ?? "-";
 
     /// <summary>
     /// 取聚合时必须 Include 明细：行是聚合的一部分，

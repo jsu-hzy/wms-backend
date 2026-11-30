@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Wms.Application.Common;
 using Wms.Application.Inventory;
 using Wms.Application.Stocktake;
@@ -25,14 +26,18 @@ internal sealed class StocktakeUseCases(
     InventoryDbContext db,
     MasterDataDbContext masterData,
     IStocktakeStockWriter stockWriter,
+    IInventorySnapshotWriter snapshots,
     ICurrentUserProvider currentUser,
-    INumberGenerator numbers) : IStocktakeUseCases
+    INumberGenerator numbers,
+    ILogger<StocktakeUseCases> logger) : IStocktakeUseCases
 {
     private readonly InventoryDbContext _db = db;
     private readonly MasterDataDbContext _masterData = masterData;
     private readonly IStocktakeStockWriter _stockWriter = stockWriter;
+    private readonly IInventorySnapshotWriter _snapshots = snapshots;
     private readonly ICurrentUserProvider _currentUser = currentUser;
     private readonly INumberGenerator _numbers = numbers;
+    private readonly ILogger<StocktakeUseCases> _logger = logger;
 
     public async Task<long> CreatePlanAsync(CreateStocktakePlanRequest request, CancellationToken cancellationToken)
     {
@@ -124,7 +129,14 @@ internal sealed class StocktakeUseCases(
             await SetZoneCountingAsync(plan, counting: true, cancellationToken);
         }
 
-        await WriteSnapshotAsync(plan, cancellationToken);
+        var zoneIds = plan.Tasks.Select(task => task.ZoneId).Distinct().ToList();
+
+        await _snapshots.WriteAsync(
+            DateOnly.FromDateTime(DateTime.Now),
+            plan.WarehouseId,
+            zoneIds,
+            cancellationToken);
+
         await _db.SaveChangesAsync(cancellationToken);
     }
 
@@ -157,57 +169,6 @@ internal sealed class StocktakeUseCases(
         }
 
         await _masterData.SaveChangesAsync(cancellationToken);
-    }
-
-    private async Task WriteSnapshotAsync(StocktakePlan plan, CancellationToken cancellationToken)
-    {
-        var zoneIds = plan.Tasks.Select(task => task.ZoneId).Distinct().ToList();
-        var date = DateOnly.FromDateTime(DateTime.Now);
-
-        // Quantity 是值对象，Sum(x => x.OnHand.Value) 翻译不成 SQL；
-        // 先取回余额行再在内存里聚合，快照本来就是低频操作。
-        var balances = await _db.Balances
-            .AsNoTracking()
-            .Where(x => x.WarehouseId == plan.WarehouseId && zoneIds.Contains(x.ZoneId))
-            .ToListAsync(cancellationToken);
-
-        var rows = balances
-            .GroupBy(x => new { x.MaterialId, x.WarehouseId })
-            .Select(g => new
-            {
-                g.Key.MaterialId,
-                g.Key.WarehouseId,
-                OnHand = g.Sum(x => x.OnHand.Value),
-                Allocated = g.Sum(x => x.Allocated.Value),
-                Frozen = g.Sum(x => x.Frozen.Value)
-            })
-            .ToList();
-
-        if (rows.Count == 0)
-        {
-            return;
-        }
-
-        var existingKeys = await _db.InventorySnapshots
-            .AsNoTracking()
-            .Where(x => x.SnapshotDate == date && x.WarehouseId == plan.WarehouseId)
-            .Select(x => x.MaterialId)
-            .ToListAsync(cancellationToken);
-
-        var existing = existingKeys.ToHashSet();
-        var now = DateTime.Now;
-
-        foreach (var row in rows.Where(x => !existing.Contains(x.MaterialId)))
-        {
-            _db.InventorySnapshots.Add(InventorySnapshot.Create(
-                date,
-                row.MaterialId,
-                row.WarehouseId,
-                row.OnHand,
-                row.Allocated,
-                row.Frozen,
-                now));
-        }
     }
 
     public async Task RecordCountAsync(long planId, RecordCountRequest request, CancellationToken cancellationToken)
@@ -367,6 +328,16 @@ internal sealed class StocktakeUseCases(
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "盘点过账 单号={OrderNo} 行={LineNo} 物料={MaterialCode} 数量={Qty} 从={FromLocation} 到={ToLocation} 操作人={OperatorId}",
+            plan.PlanNo,
+            "-",
+            "-",
+            $"调整行数{result.AdjustedLines}/净差{result.GainQuantity - result.LossQuantity}",
+            "-",
+            "-",
+            _currentUser.UserName);
 
         return new StocktakePostResultDto(plan.PlanNo, result.AdjustedLines, result.GainQuantity, result.LossQuantity);
     }

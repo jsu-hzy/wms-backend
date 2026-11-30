@@ -17,6 +17,7 @@ using Wms.Infrastructure.Persistence.Inbound;
 using Wms.Infrastructure.Persistence.Inbound.Commands;
 using Wms.Infrastructure.Persistence.Inbound.Queries;
 using Wms.Infrastructure.Persistence.Inventory;
+using Wms.Infrastructure.Persistence.Maintenance;
 using Wms.Infrastructure.Persistence.Outbound;
 using Wms.Infrastructure.Persistence.Identity;
 using Wms.Infrastructure.Persistence.Interceptors;
@@ -218,6 +219,12 @@ public static class PersistenceServiceCollectionExtensions
 
         // 出库专用的库存写入口
         services.AddScoped<IOutboundStockWriter, OutboundStockWriter>();
+
+        // 库存快照写入口：盘点与每日维护共用同一口径
+        services.AddScoped<IInventorySnapshotWriter, InventorySnapshotWriter>();
+
+        // 每日维护：对账 + 日结快照（只告警，不自动修）
+        services.AddScoped<IDailyMaintenance, DailyMaintenanceRunner>();
 
         // 盘点专用的库存写入口（第三个 Writer，语义与收发货完全不同）
         services.AddScoped<IStocktakeStockWriter, StocktakeStockWriter>();
