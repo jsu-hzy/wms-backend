@@ -37,13 +37,13 @@ async function submit(): Promise<void> {
   <div class="login">
     <div class="login__panel">
       <h1 class="login__title">WMS 仓储管理系统</h1>
-      <p class="login__hint">请使用工号账号登录</p>
+      <p class="login__hint">请使用登录账号，不是员工工号</p>
 
       <el-alert v-if="formError" :title="formError" type="error" show-icon :closable="false" class="login__alert" />
 
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item label="用户名">
-          <el-input v-model="form.userName" autocomplete="username" placeholder="请输入用户名" />
+          <el-input v-model="form.userName" autocomplete="username" placeholder="请输入登录账号" />
           <div v-for="msg in fieldErrors.userName ?? fieldErrors.UserName ?? []" :key="msg" class="login__field-error">
             {{ msg }}
           </div>

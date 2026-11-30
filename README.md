@@ -74,7 +74,9 @@ http://127.0.0.1:5199/health
 
 应返回 `{"status":"ok","service":"Wms.Api",...}`。
 
-本地种子账号：`admin / Admin@123`。
+本地种子账号：`admin / Admin@12345`。
+
+受限员工测试账号：`zz_picker / Picker@12345`（只能看/领取 `Z-B` 库区的任务，用于权限测试）。
 
 ### 2. 启动前端
 
@@ -83,7 +85,7 @@ cd E:\04-Projects\WmsBackend\web
 npm run dev -- --port 5173 --host 127.0.0.1
 ```
 
-浏览器打开 `http://127.0.0.1:5173`，用 `admin / Admin@123` 登录。
+浏览器打开 `http://127.0.0.1:5173`，用 `admin / Admin@12345` 登录。
 
 ---
 

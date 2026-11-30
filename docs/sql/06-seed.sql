@@ -149,7 +149,7 @@ SELECT @roleAdmin, p.Id FROM dbo.Permission p
 WHERE NOT EXISTS (SELECT 1 FROM dbo.RolePermission rp WHERE rp.RoleId = @roleAdmin AND rp.PermissionId = p.Id);
 GO
 
--- 开发用账号：admin / Admin@123（哈希为占位，S3 会用 PBKDF2 重新生成）
+-- 开发用账号：admin（初始哈希为占位；密码由 tools/seed-demo-data.ps1 重置为 Admin@12345）
 IF NOT EXISTS (SELECT 1 FROM dbo.AppUser WHERE UserName = N'admin')
     INSERT dbo.AppUser (UserName, PasswordHash, DisplayName)
     VALUES (N'admin', N'PLACEHOLDER_RESET_IN_S3', N'系统管理员');
@@ -191,5 +191,5 @@ IF NOT EXISTS (SELECT 1 FROM dbo.OutboundStrategy WHERE WarehouseId = @whId)
 GO
 
 
-PRINT N'06-seed.sql 执行完成：基础数据已就绪（账号 admin / Admin@123，哈希占位）';
+PRINT N'06-seed.sql 执行完成：基础数据已就绪（账号 admin，密码需由 seed-demo-data.ps1 重置为 Admin@12345）';
 GO
