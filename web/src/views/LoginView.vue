@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import axios from 'axios';
 import { reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -21,14 +22,29 @@ async function submit(): Promise<void> {
 
   try {
     await auth.login(form.userName, form.password, form.remember);
-    const redirect = (route.query.redirect as string) || '/';
-    await router.replace(redirect);
   } catch (error) {
+    // 没有 response 说明请求根本没到后端（后端没启动/端口不对），
+    // 不能和"密码错误"混成一句话，否则会让人一直怀疑密码。
+    if (axios.isAxiosError(error) && !error.response) {
+      formError.value = '无法连接后端服务，请确认后端已在 5199 端口启动。';
+      return;
+    }
+
     // 字段级错误就地显示；整体错误才放顶部
     fieldErrors.value = extractFieldErrors(error);
     formError.value = extractMessage(error, '登录失败，请检查用户名与密码');
+    return;
   } finally {
     loading.value = false;
+  }
+
+  // 登录成功后再跳转。跳转失败不能被说成“登录失败”，
+  // 否则用户会以为密码错了，实际是路由/权限落点的问题。
+  try {
+    const redirect = (route.query.redirect as string) || '/';
+    await router.replace(redirect);
+  } catch {
+    formError.value = '登录成功，但页面跳转失败，请刷新后重试。';
   }
 }
 </script>

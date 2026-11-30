@@ -95,6 +95,23 @@ const router = createRouter({
   routes
 });
 
+/**
+ * 权限不足时的落点：按菜单优先级找第一个当前账号能进的页面。
+ * 不能固定回 /master-data/materials —— 拣货员没有 masterdata.view 时，
+ * 那个页面又会把他踢回来，形成无限重定向。
+ */
+function firstAccessiblePath(auth: ReturnType<typeof useAuthStore>): string | null {
+  const candidates = [
+    { path: '/outbound/pick-tasks', permission: 'outbound.pick.claim' },
+    { path: '/inventory/stocktake', permission: 'inventory.view' },
+    { path: '/reports/inventory', permission: 'inventory.view' },
+    { path: '/inbound/receipts', permission: 'inbound.view' },
+    { path: '/master-data/materials', permission: 'masterdata.view' }
+  ];
+
+  return candidates.find((item) => auth.has(item.permission))?.path ?? null;
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
 
@@ -118,7 +135,11 @@ router.beforeEach(async (to) => {
 
   const required = to.meta.permission as string | undefined;
   if (required && !auth.has(required)) {
-    return { path: '/master-data/materials' };
+    const fallback = firstAccessiblePath(auth);
+
+    // 找不到任何可访问页面时停在登录页，避免继续重定向；
+    // 正常账号至少会命中一个菜单，不会走到这里。
+    return fallback ? { path: fallback } : { path: '/login' };
   }
 
   return true;

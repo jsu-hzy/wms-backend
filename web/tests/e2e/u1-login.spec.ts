@@ -28,7 +28,7 @@ test('未登录访问受保护页面会被重定向到登录页', async ({ page 
 test('登录成功后进入物料列表并渲染表格数据', async ({ page }) => {
   await page.goto('/login');
 
-  await page.getByPlaceholder('请输入用户名').fill(USER);
+  await page.getByPlaceholder('请输入登录账号').fill(USER);
   await page.getByPlaceholder('请输入密码').fill(PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
 
@@ -49,7 +49,7 @@ test('登录成功后进入物料列表并渲染表格数据', async ({ page }) 
 
 test('刷新页面后仍保持登录（token 在 localStorage，权限点通过 /auth/me 补回）', async ({ page }) => {
   await page.goto('/login');
-  await page.getByPlaceholder('请输入用户名').fill(USER);
+  await page.getByPlaceholder('请输入登录账号').fill(USER);
   await page.getByPlaceholder('请输入密码').fill(PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page).toHaveURL(/\/master-data\/materials/);
@@ -62,7 +62,7 @@ test('刷新页面后仍保持登录（token 在 localStorage，权限点通过 
 
 test('清掉 token 后访问受保护页面会被踢回登录页', async ({ page }) => {
   await page.goto('/login');
-  await page.getByPlaceholder('请输入用户名').fill(USER);
+  await page.getByPlaceholder('请输入登录账号').fill(USER);
   await page.getByPlaceholder('请输入密码').fill(PASSWORD);
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page).toHaveURL(/\/master-data\/materials/);
@@ -75,7 +75,7 @@ test('清掉 token 后访问受保护页面会被踢回登录页', async ({ page
 
 test('不勾记住我时 token 只存 sessionStorage，关掉标签页后失效', async ({ page, context }) => {
   await page.goto('/login');
-  await page.getByPlaceholder('请输入用户名').fill(USER);
+  await page.getByPlaceholder('请输入登录账号').fill(USER);
   await page.getByPlaceholder('请输入密码').fill(PASSWORD);
   // Element Plus 的真实 input 是隐藏的，点可见 label 才会触发 v-model
   await page.locator('.el-checkbox').filter({ hasText: '记住我' }).click();

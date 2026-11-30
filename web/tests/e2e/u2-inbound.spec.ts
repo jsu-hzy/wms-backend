@@ -26,7 +26,7 @@ async function pickFirstOption(page: Page, select: Locator): Promise<void> {
 
 async function login(page: Page): Promise<void> {
   await page.goto('/login');
-  await page.getByPlaceholder('请输入用户名').fill('admin');
+  await page.getByPlaceholder('请输入登录账号').fill('admin');
   await page.getByPlaceholder('请输入密码').fill('Admin@12345');
   await page.getByRole('button', { name: '登录' }).click();
   await expect(page).toHaveURL(/\/master-data\/materials/);
