@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    重建测试库 WmsDb_Test（DROP -> CREATE -> 依次执行 docs/sql/01~07）。
+    重建测试库 WmsDb_Test（DROP -> CREATE -> 依次执行 docs/sql/01~10）。
 
 .DESCRIPTION
     只服务一个目的：给 Wms.Api.Tests 提供一张可随时重建的干净库。
@@ -56,7 +56,10 @@ if ($DbName -notmatch '^[A-Za-z0-9_]+$') {
     throw "拒绝执行：目标库名 '$DbName' 含非法字符（只允许字母、数字、下划线）。"
 }
 
-$expectedTables = 41
+# 42 = 01~07 建好的 41 张 + 08 新增的 WriteIdempotency。
+# 这个数字必须与 docs/sql 的执行清单同步：少跑一个脚本，库就缺列/缺表，
+# API 测试会以"列名无效"的数据库错误失败，而不是给出"测试库没建全"的明确提示。
+$expectedTables = 42
 $expectedViews = 3
 
 $masterConnectionString = "Server=$ServerInstance;Database=master;Integrated Security=SSPI;TrustServerCertificate=True"
@@ -156,8 +159,11 @@ finally {
     $master.Close()
 }
 
-# ── 3. 依次执行 01~07 ──────────────────────────────────────────────
-Write-Host "[3/3] 执行建库脚本 01~07 ..."
+# ── 3. 依次执行 01~10 ──────────────────────────────────────────────
+# 只跑 01~07 会得到一个"看起来建成了"但缺 08 增量列、缺 09 权限点、
+# 缺 10 员工绑定的库：表数量对不上倒是能发现，真正的问题是测试会以业务失败的形式暴露，
+# 排查成本远高于在这里补齐脚本。
+Write-Host "[3/3] 执行建库脚本 01~10 ..."
 
 $scripts = @(
     '01-master.sql',
@@ -166,7 +172,10 @@ $scripts = @(
     '04-outbound.sql',
     '05-stocktaking.sql',
     '06-seed.sql',
-    '07-report-views.sql'
+    '07-report-views.sql',
+    '08-remediation.sql',
+    '09-permissions.sql',
+    '10-bind-employee.sql'
 )
 
 $connection = New-Connection $masterConnectionString
