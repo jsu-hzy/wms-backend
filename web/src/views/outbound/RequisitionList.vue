@@ -11,9 +11,13 @@ import {
   PRIORITY_LABEL,
   type RequisitionDto
 } from '@/api/outbound';
-import { listMaterials, listWarehouses, type MaterialListItem } from '@/api/masterData';
+import { materialApi, warehouseApi } from '@/api/masterData';
+import type { MaterialListItem } from '@/api/types';
 import { extractFieldErrors, extractMessage } from '@/api/http';
 import { useCatalogStore } from '@/stores/catalog';
+import DataTable from '@/components/DataTable.vue';
+import type { Column } from '@/core/table';
+import { formatQty } from '@/core/format';
 
 const catalog = useCatalogStore();
 
@@ -45,6 +49,35 @@ const form = reactive({
 
 const physicalWarehouses = computed(() => warehouses.value.filter((w) => !w.isVirtual));
 
+const columns: Column<RequisitionDto>[] = [
+  { key: 'no', label: '要料单号', prop: 'requisitionNo', width: 200 },
+  { key: 'warehouse', label: '仓库', width: 110, align: 'center', text: (row) => catalog.warehouseLabel(row.warehouseId) },
+  {
+    key: 'priority',
+    label: '优先级',
+    width: 100,
+    align: 'center',
+    tag: (row) => ({
+      text: PRIORITY_LABEL[row.priority] ?? String(row.priority),
+      type: row.priority === 1 ? 'danger' : 'info',
+      plain: true
+    })
+  },
+  { key: 'total', label: '申请合计', width: 140, align: 'right', num: (row) => formatQty(row.totalRequestedQuantity) },
+  { key: 'lines', label: '明细行', width: 90, align: 'center', text: (row) => String(row.lines.length) },
+  {
+    key: 'status',
+    label: '状态',
+    width: 110,
+    align: 'center',
+    tag: (row) => ({
+      text: REQUISITION_STATUS_LABEL[row.status] ?? String(row.status),
+      type: REQUISITION_STATUS_TAG[row.status] ?? 'info'
+    })
+  },
+  { key: 'actions', label: '操作', width: 170, align: 'center', fixed: 'right', slot: 'actions' }
+];
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
@@ -59,7 +92,7 @@ async function load(): Promise<void> {
 
 async function loadLookups(): Promise<void> {
   try {
-    const [materialList, warehouseList] = await Promise.all([listMaterials(), listWarehouses()]);
+    const [materialList, warehouseList] = await Promise.all([materialApi.list(), warehouseApi.list()]);
     materials.value = materialList;
     warehouses.value = warehouseList;
   } catch {
@@ -209,58 +242,30 @@ onMounted(async () => {
         <el-button type="primary" @click="load">查询</el-button>
       </div>
 
-      <el-table v-loading="loading" :data="rows" class="wms-table" border>
-        <el-table-column prop="requisitionNo" label="要料单号" width="200" />
-        <el-table-column label="仓库" width="110" align="center">
-          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
-        </el-table-column>
-        <el-table-column label="优先级" width="100" align="center">
-          <template #default="{ row }">
-            <el-tag :type="row.priority === 1 ? 'danger' : 'info'" size="small" effect="plain">
-              {{ PRIORITY_LABEL[row.priority] ?? row.priority }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="申请合计" width="140" align="right">
-          <template #default="{ row }">
-            <span class="wms-num">{{ row.totalRequestedQuantity.toFixed(4) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="明细行" width="90" align="center">
-          <template #default="{ row }">{{ row.lines.length }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="110" align="center">
-          <template #default="{ row }">
-            <el-tag :type="REQUISITION_STATUS_TAG[row.status] ?? 'info'" size="small">
-              {{ REQUISITION_STATUS_LABEL[row.status] ?? row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column label="操作" width="170" align="center" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              v-if="row.status === 2"
-              link
-              type="primary"
-              :loading="busyId === row.id"
-              @click="doRelease(row)"
-            >释放</el-button>
-            <el-button
-              v-if="row.status === 2 || row.status === 4"
-              link
-              type="success"
-              :loading="busyId === row.id"
-              @click="doShip(row)"
-            >发货</el-button>
-            <span v-if="row.status !== 2 && row.status !== 4" class="wms-done">—</span>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <div class="wms-empty">还没有要料单，点右上角「新建要料单」开始</div>
+      <DataTable
+        :columns="columns"
+        :rows="rows"
+        :loading="loading"
+        empty-text="还没有要料单，点右上角「新建要料单」开始"
+      >
+        <template #actions="{ row }">
+          <el-button
+            v-if="row.status === 2"
+            link
+            type="primary"
+            :loading="busyId === row.id"
+            @click="doRelease(row)"
+          >释放</el-button>
+          <el-button
+            v-if="row.status === 2 || row.status === 4"
+            link
+            type="success"
+            :loading="busyId === row.id"
+            @click="doShip(row)"
+          >发货</el-button>
+          <span v-if="row.status !== 2 && row.status !== 4" class="wms-done">—</span>
         </template>
-      </el-table>
+      </DataTable>
     </div>
 
     <el-dialog v-model="createVisible" title="新建要料单" width="720px">
@@ -334,17 +339,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.wms-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--wms-space-3);
-}
-
-.wms-page__meta {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
+/* 明细行编辑器只属于这张单据，通用样式已上收到 tokens.css */
 .wms-lines-editor {
   width: 100%;
 }
@@ -360,20 +355,5 @@ onMounted(async () => {
   width: 48px;
   color: var(--wms-text-regular);
   text-align: center;
-}
-
-.wms-tip {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-  padding-left: 96px;
-}
-
-.wms-done {
-  color: var(--wms-text-muted);
-}
-
-.wms-empty {
-  color: var(--wms-text-muted);
-  padding: var(--wms-space-6) 0;
 }
 </style>

@@ -13,6 +13,9 @@ import {
 } from '@/api/outbound';
 import { extractMessage } from '@/api/http';
 import { useCatalogStore } from '@/stores/catalog';
+import DataTable from '@/components/DataTable.vue';
+import type { Column } from '@/core/table';
+import { formatQty } from '@/core/format';
 
 const catalog = useCatalogStore();
 const rows = ref<PickTaskDto[]>([]);
@@ -28,6 +31,23 @@ const form = reactive({ quantity: 0 });
 const statusOptions = computed(() =>
   Object.entries(PICK_STATUS_LABEL).map(([code, label]) => ({ code: Number(code), label }))
 );
+
+const columns: Column<PickTaskDto>[] = [
+  { key: 'taskNo', label: '任务号', prop: 'taskNo', width: 170 },
+  { key: 'requisitionNo', label: '要料单', prop: 'requisitionNo', width: 170 },
+  { key: 'zone', label: '库区', width: 100, align: 'center', text: (row) => catalog.zoneLabel(row.zoneId) },
+  { key: 'material', label: '物料', width: 200, tooltip: true, text: (row) => catalog.materialLabel(row.materialId) },
+  { key: 'required', label: '需求', width: 120, align: 'right', num: (row) => formatQty(row.requiredQuantity) },
+  { key: 'picked', label: '已拣', width: 120, align: 'right', num: (row) => formatQty(row.pickedQuantity) },
+  {
+    key: 'status',
+    label: '状态',
+    width: 110,
+    align: 'center',
+    tag: (row) => ({ text: PICK_STATUS_LABEL[row.status] ?? String(row.status), type: PICK_STATUS_TAG[row.status] ?? 'info' })
+  },
+  { key: 'actions', label: '操作', width: 200, align: 'center', fixed: 'right', slot: 'actions' }
+];
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -140,58 +160,34 @@ onMounted(async () => {
         <el-button type="primary" @click="load">查询</el-button>
       </div>
 
-      <el-table v-loading="loading" :data="rows" class="wms-table" border>
-        <el-table-column prop="taskNo" label="任务号" width="170" />
-        <el-table-column prop="requisitionNo" label="要料单" width="170" />
-        <el-table-column label="库区" width="100" align="center">
-          <template #default="{ row }">{{ catalog.zoneLabel(row.zoneId) }}</template>
-        </el-table-column>
-        <el-table-column label="物料" width="200" show-overflow-tooltip>
-          <template #default="{ row }">{{ catalog.materialLabel(row.materialId) }}</template>
-        </el-table-column>
-        <el-table-column label="需求" width="120" align="right">
-          <template #default="{ row }"><span class="wms-num">{{ row.requiredQuantity.toFixed(4) }}</span></template>
-        </el-table-column>
-        <el-table-column label="已拣" width="120" align="right">
-          <template #default="{ row }"><span class="wms-num">{{ row.pickedQuantity.toFixed(4) }}</span></template>
-        </el-table-column>
-        <el-table-column label="状态" width="110" align="center">
-          <template #default="{ row }">
-            <el-tag :type="PICK_STATUS_TAG[row.status] ?? 'info'" size="small">
-              {{ PICK_STATUS_LABEL[row.status] ?? row.status }}
-            </el-tag>
+      <DataTable
+        :columns="columns"
+        :rows="rows"
+        :loading="loading"
+        empty-text="没有符合条件的拣货任务"
+      >
+        <template #actions="{ row }">
+          <el-button
+            v-if="row.status === 1"
+            link
+            type="primary"
+            :loading="busyId === row.id"
+            @click="openClaim(row)"
+          >领取</el-button>
+          <el-button
+            v-else-if="row.status === 2"
+            link
+            type="primary"
+            :loading="busyId === row.id"
+            @click="doStart(row)"
+          >开始拣货</el-button>
+          <template v-else-if="row.status === 3">
+            <el-button link type="primary" :loading="busyId === row.id" @click="openScan(row)">扫码</el-button>
+            <el-button link type="success" :loading="busyId === row.id" @click="doSubmit(row)">提交</el-button>
           </template>
-        </el-table-column>
-
-        <!-- 按状态只给当前该做的那一步，避免误点 -->
-        <el-table-column label="操作" width="200" align="center" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              v-if="row.status === 1"
-              link
-              type="primary"
-              :loading="busyId === row.id"
-              @click="openClaim(row)"
-            >领取</el-button>
-            <el-button
-              v-else-if="row.status === 2"
-              link
-              type="primary"
-              :loading="busyId === row.id"
-              @click="doStart(row)"
-            >开始拣货</el-button>
-            <template v-else-if="row.status === 3">
-              <el-button link type="primary" :loading="busyId === row.id" @click="openScan(row)">扫码</el-button>
-              <el-button link type="success" :loading="busyId === row.id" @click="doSubmit(row)">提交</el-button>
-            </template>
-            <span v-else class="wms-done">—</span>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <div class="wms-empty">没有符合条件的拣货任务</div>
+          <span v-else class="wms-done">—</span>
         </template>
-      </el-table>
+      </DataTable>
     </div>
 
     <el-dialog v-model="claimDialog" title="领取任务" width="380px">
@@ -219,23 +215,8 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.wms-page__meta {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
-.wms-done {
-  color: var(--wms-text-muted);
-}
-
+/* 两个动作弹窗里的说明文字，仅本页使用 */
 .wms-tip {
-  color: var(--wms-text-muted);
-  font-size: 12px;
   padding-left: 88px;
-}
-
-.wms-empty {
-  color: var(--wms-text-muted);
-  padding: var(--wms-space-6) 0;
 }
 </style>

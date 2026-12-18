@@ -112,3 +112,101 @@ body {
   height: var(--wms-row-height);
   padding: 0 var(--wms-space-2);
 }
+
+/*
+  以下是一组「每个列表页都要用、以前各页 scoped 复制一遍」的小件。
+  上收到全局后，8 个页面不再各自维护一份同样的 20 行样式。
+*/
+.wms-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--wms-space-3);
+}
+
+.wms-page__meta {
+  color: var(--wms-text-muted);
+  font-size: 12px;
+}
+
+/* 业务说明性文字：不是装饰，用次要色而不是图标 */
+.wms-tip {
+  color: var(--wms-text-muted);
+  font-size: 12px;
+  margin-top: var(--wms-space-2);
+}
+
+/* 表单内提示：与 96px 左标签对齐（表单 label-width 默认值） */
+.wms-tip--form {
+  padding-left: 96px;
+  margin-bottom: var(--wms-space-2);
+}
+
+.wms-inline-tip {
+  color: var(--wms-text-muted);
+  font-size: 12px;
+  margin-left: var(--wms-space-2);
+}
+
+.wms-field-error {
+  color: var(--wms-danger);
+  font-size: 12px;
+  padding-left: 96px;
+}
+
+.wms-empty {
+  color: var(--wms-text-muted);
+  padding: var(--wms-space-6) 0;
+}
+
+.wms-none {
+  color: var(--wms-text-muted);
+  font-size: 12px;
+}
+
+/* 表格内的「无更多动作」占位 */
+.wms-done {
+  color: var(--wms-text-muted);
+}
+
+/* 差异行等需要点名的异常数字 */
+.wms-bad {
+  color: var(--wms-danger);
+  font-weight: 600;
+}
+
+.wms-filter__right {
+  margin-left: auto;
+}
+
+.wms-dialog-hint {
+  margin: 0 0 var(--wms-space-3);
+  color: var(--wms-text-regular);
+  font-size: 12px;
+}
+
+/* 员工可作业库区：按仓库分组勾选 */
+.wms-zone-groups {
+  display: block;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.wms-zone-group {
+  margin-bottom: var(--wms-space-3);
+}
+
+.wms-zone-group__title {
+  font-weight: 600;
+  margin-bottom: var(--wms-space-1);
+}
+
+.wms-zone-group__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wms-space-2);
+}
+
+.wms-zone-tag {
+  margin-right: var(--wms-space-1);
+  margin-bottom: var(--wms-space-1);
+}

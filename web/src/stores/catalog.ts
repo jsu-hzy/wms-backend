@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { listMaterials, listWarehouses, listZones, listLocations } from '@/api/masterData';
+import { materialApi, warehouseApi, zoneApi, locationApi } from '@/api/masterData';
 import type { MaterialListItem, LocationDto, WarehouseDto, ZoneDto } from '@/api/types';
 
 /**
@@ -26,18 +26,15 @@ export const useCatalogStore = defineStore('catalog', () => {
   const zoneById = computed(() => new Map(zones.value.map((item) => [item.id, item])));
   const locationById = computed(() => new Map(locations.value.map((item) => [item.id, item])));
 
-  async function ensureLoaded(): Promise<void> {
-    if (loaded.value || loading.value) {
-      return;
-    }
-
+  /** 强刷：主数据页新建/改名后调用，保证其它页面读到的是新值。 */
+  async function reload(): Promise<void> {
     loading.value = true;
     try {
       const [materialList, warehouseList, zoneList, locationList] = await Promise.all([
-        listMaterials(),
-        listWarehouses(),
-        listZones(),
-        listLocations()
+        materialApi.list(),
+        warehouseApi.list(),
+        zoneApi.list(),
+        locationApi.list()
       ]);
       materials.value = materialList;
       warehouses.value = warehouseList;
@@ -49,6 +46,14 @@ export const useCatalogStore = defineStore('catalog', () => {
     } finally {
       loading.value = false;
     }
+  }
+
+  async function ensureLoaded(): Promise<void> {
+    if (loaded.value || loading.value) {
+      return;
+    }
+
+    await reload();
   }
 
   /** 物料：编码 + 名称 */
@@ -83,6 +88,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     locations,
     loaded,
     loading,
+    reload,
     ensureLoaded,
     materialLabel,
     warehouseLabel,

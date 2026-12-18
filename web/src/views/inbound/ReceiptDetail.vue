@@ -15,7 +15,7 @@ import {
   type ReceiptOrderDto,
   type ReceiptOrderLineDto
 } from '@/api/inbound';
-import { listLocations } from '@/api/masterData';
+import { locationApi } from '@/api/masterData';
 import { extractFieldErrors, extractMessage } from '@/api/http';
 import { useCatalogStore } from '@/stores/catalog';
 
@@ -63,7 +63,7 @@ async function load(): Promise<void> {
 async function loadLocations(): Promise<void> {
   try {
     // 上架目标只列正式货位：收货暂存位不能再作为上架目标
-    locations.value = await listLocations();
+    locations.value = await locationApi.list();
   } catch {
     locations.value = [];
   }

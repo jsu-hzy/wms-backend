@@ -1,199 +1,146 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import {
-  listEmployees,
-  createEmployee,
-  updateEmployee,
-  setEmployeeActive,
-  setEmployeeZones,
-  listWarehouses,
-  listZones
-} from '@/api/masterData';
-import { extractFieldErrors, extractMessage } from '@/api/http';
+import { computed, onMounted, reactive } from 'vue';
+import DataTable from '@/components/DataTable.vue';
+import FormDialog from '@/components/FormDialog.vue';
+import type { FormField } from '@/components/FormDialog.vue';
+import { CrudPage } from '@/core/crudPage';
+import type { Column } from '@/core/table';
+import { employeeApi, warehouseApi, zoneApi } from '@/api/masterData';
+import { extractMessage } from '@/api/http';
+import { ElMessage } from 'element-plus';
 import type { EmployeeDto, WarehouseDto, ZoneDto } from '@/api/types';
 
-const rows = ref<EmployeeDto[]>([]);
-const warehouses = ref<WarehouseDto[]>([]);
-const zones = ref<ZoneDto[]>([]);
-const loading = ref(false);
-const busyId = ref<number | null>(null);
+interface EmployeeForm {
+  employeeNo: string;
+  employeeName: string;
+}
 
-/** 在途虚拟仓不参与货位管理，它的库区也不该被绑定成"可作业库区" */
-const physicalWarehouses = computed(() => warehouses.value.filter((item) => !item.isVirtual));
+class EmployeePage extends CrudPage<EmployeeDto, EmployeeForm, { employeeNo: string; employeeName: string }, { employeeName: string }> {
+  protected readonly entityName = '员工';
+  protected readonly api = employeeApi;
 
-const zoneById = computed(() => new Map(zones.value.map((item) => [item.id, item])));
-const warehouseById = computed(() => new Map(warehouses.value.map((item) => [item.id, item])));
+  warehouses: WarehouseDto[] = [];
+  zones: ZoneDto[] = [];
 
-/** 按仓库分组展示库区：一串平铺的库区编码在几十个库区时根本认不出属于哪个仓 */
-const zoneGroups = computed(() =>
-  physicalWarehouses.value
-    .map((warehouse) => ({
-      warehouse,
-      zones: zones.value.filter((zone) => zone.warehouseId === warehouse.id && zone.isActive)
-    }))
-    .filter((group) => group.zones.length > 0)
+  /** 可作业库区弹窗（整体替换语义，与基本信息弹窗分开）。 */
+  zoneDialogVisible = false;
+  zoneSubmitting = false;
+  zoneTarget: EmployeeDto | null = null;
+  selectedZoneIds: number[] = [];
+
+  protected get createdMessage(): string {
+    return '员工已创建';
+  }
+
+  protected stopHint(row: EmployeeDto): string {
+    return `停用后该员工不能再领取拣货任务。确认停用「${row.employeeName}」？`;
+  }
+
+  protected emptyForm(): EmployeeForm {
+    return { employeeNo: '', employeeName: '' };
+  }
+
+  protected fromRow(row: EmployeeDto): Partial<EmployeeForm> {
+    return { employeeNo: row.employeeNo, employeeName: row.employeeName };
+  }
+
+  protected validate(form: EmployeeForm): string | null {
+    if (!form.employeeName.trim()) return '姓名不能为空';
+    if (!this.isEdit && !form.employeeNo.trim()) return '工号不能为空';
+    return null;
+  }
+
+  protected toCreate(form: EmployeeForm): { employeeNo: string; employeeName: string } {
+    return { employeeNo: form.employeeNo, employeeName: form.employeeName };
+  }
+
+  protected toUpdate(form: EmployeeForm): { employeeName: string } {
+    // UpdateEmployeeRequest 只有姓名：工号是登录凭据的关联字段，不允许改
+    return { employeeName: form.employeeName };
+  }
+
+  /** 在途虚拟仓不参与货位管理，它的库区也不该被绑定成「可作业库区」。 */
+  get physicalWarehouses(): WarehouseDto[] {
+    return this.warehouses.filter((item) => !item.isVirtual);
+  }
+
+  /** 按仓库分组展示库区：一串平铺的库区编码在几十个库区时根本认不出属于哪个仓。 */
+  get zoneGroups(): { warehouse: WarehouseDto; zones: ZoneDto[] }[] {
+    return this.physicalWarehouses
+      .map((warehouse) => ({
+        warehouse,
+        zones: this.zones.filter((zone) => zone.warehouseId === warehouse.id && zone.isActive)
+      }))
+      .filter((group) => group.zones.length > 0);
+  }
+
+  zoneLabel(zoneId: number): string {
+    const zone = this.zones.find((item) => item.id === zoneId);
+    if (!zone) return `#${zoneId}`;
+    const warehouse = this.warehouses.find((item) => item.id === zone.warehouseId);
+    return warehouse ? `${warehouse.warehouseCode}/${zone.zoneCode}` : zone.zoneCode;
+  }
+
+  async loadLookups(): Promise<void> {
+    try {
+      [this.warehouses, this.zones] = await Promise.all([warehouseApi.list(), zoneApi.list()]);
+    } catch {
+      // 主数据加载失败只影响库区绑定弹窗，不打断员工列表
+    }
+  }
+
+  openZones(row: EmployeeDto): void {
+    this.zoneTarget = row;
+    // 复制而不是引用：勾选过程中不该改动列表里的数据
+    this.selectedZoneIds = [...row.zoneIds];
+    this.zoneDialogVisible = true;
+  }
+
+  async submitZones(): Promise<void> {
+    if (!this.zoneTarget) return;
+
+    this.zoneSubmitting = true;
+    try {
+      // 整体替换语义：这里传的就是「最终勾选结果」，包括空数组（表示收回全部权限）
+      await employeeApi.setZones(this.zoneTarget.id, this.selectedZoneIds);
+      ElMessage.success(this.selectedZoneIds.length === 0 ? '已收回全部库区权限' : '可作业库区已保存');
+      this.zoneDialogVisible = false;
+      await this.load();
+    } catch (error) {
+      ElMessage.error(extractMessage(error, '保存库区失败'));
+    } finally {
+      this.zoneSubmitting = false;
+    }
+  }
+}
+
+const vm = reactive(new EmployeePage());
+
+const columns: Column<EmployeeDto>[] = [
+  { key: 'no', label: '工号', prop: 'employeeNo', width: 160 },
+  { key: 'name', label: '姓名', prop: 'employeeName', width: 160 },
+  { key: 'zones', label: '可作业库区', minWidth: 280, slot: 'zones' },
+  {
+    key: 'active',
+    label: '状态',
+    width: 100,
+    align: 'center',
+    tag: (row) => ({ text: row.isActive ? '启用' : '停用', type: row.isActive ? 'success' : 'info' })
+  },
+  { key: 'actions', label: '操作', width: 220, align: 'center', fixed: 'right', slot: 'actions' }
+];
+
+const fields: FormField[] = [
+  { key: 'employeeNo', label: '工号', placeholder: '如 E0001，最多 32 字', required: true, lockOnEdit: true },
+  { key: 'employeeName', label: '姓名', placeholder: '如 张三，最多 50 字' }
+];
+
+const formTip = computed(() =>
+  vm.isEdit ? '工号不可改：它是与登录凭据关联的字段，改工号会让历史经手记录对不上人。' : ''
 );
 
-function zoneLabel(zoneId: number): string {
-  const zone = zoneById.value.get(zoneId);
-  if (!zone) {
-    return `#${zoneId}`;
-  }
-
-  const warehouse = warehouseById.value.get(zone.warehouseId);
-  return warehouse ? `${warehouse.warehouseCode}/${zone.zoneCode}` : zone.zoneCode;
-}
-
-async function load(): Promise<void> {
-  loading.value = true;
-  try {
-    rows.value = await listEmployees();
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '加载员工失败'));
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function loadLookups(): Promise<void> {
-  try {
-    const [warehouseList, zoneList] = await Promise.all([listWarehouses(), listZones()]);
-    warehouses.value = warehouseList;
-    zones.value = zoneList;
-  } catch {
-    // 主数据加载失败只影响库区绑定弹窗
-  }
-}
-
-// ── 基本信息弹窗 ──────────────────────────────────────
-
-const dialogVisible = ref(false);
-const submitting = ref(false);
-const editingId = ref<number | null>(null);
-const fieldErrors = ref<Record<string, string[]>>({});
-
-const form = reactive({ employeeNo: '', employeeName: '' });
-
-const isEdit = computed(() => editingId.value !== null);
-const title = computed(() => (isEdit.value ? '编辑员工' : '新建员工'));
-
-function openCreate(): void {
-  editingId.value = null;
-  form.employeeNo = '';
-  form.employeeName = '';
-  fieldErrors.value = {};
-  dialogVisible.value = true;
-}
-
-function openEdit(row: EmployeeDto): void {
-  editingId.value = row.id;
-  form.employeeNo = row.employeeNo;
-  form.employeeName = row.employeeName;
-  fieldErrors.value = {};
-  dialogVisible.value = true;
-}
-
-async function submit(): Promise<void> {
-  fieldErrors.value = {};
-
-  if (!form.employeeName.trim()) {
-    ElMessage.warning('姓名不能为空');
-    return;
-  }
-
-  if (!isEdit.value && !form.employeeNo.trim()) {
-    ElMessage.warning('工号不能为空');
-    return;
-  }
-
-  submitting.value = true;
-  try {
-    if (isEdit.value) {
-      // UpdateEmployeeRequest 只有姓名：工号是登录凭据的关联字段，不允许改
-      await updateEmployee(editingId.value!, { employeeName: form.employeeName });
-      ElMessage.success('已保存');
-    } else {
-      await createEmployee({ employeeNo: form.employeeNo, employeeName: form.employeeName });
-      ElMessage.success('员工已创建');
-    }
-
-    dialogVisible.value = false;
-    await load();
-  } catch (error) {
-    fieldErrors.value = extractFieldErrors(error);
-    ElMessage.error(extractMessage(error, '保存失败'));
-  } finally {
-    submitting.value = false;
-  }
-}
-
-// ── 可作业库区弹窗 ────────────────────────────────────
-
-const zoneDialogVisible = ref(false);
-const zoneSubmitting = ref(false);
-const zoneTarget = ref<EmployeeDto | null>(null);
-const selectedZoneIds = ref<number[]>([]);
-
-function openZones(row: EmployeeDto): void {
-  zoneTarget.value = row;
-  // 复制而不是引用：勾选过程中不该改动列表里的数据
-  selectedZoneIds.value = [...row.zoneIds];
-  zoneDialogVisible.value = true;
-}
-
-async function submitZones(): Promise<void> {
-  if (!zoneTarget.value) {
-    return;
-  }
-
-  zoneSubmitting.value = true;
-  try {
-    // 整体替换语义：这里传的就是"最终勾选结果"，包括空数组（表示收回全部权限）
-    await setEmployeeZones(zoneTarget.value.id, selectedZoneIds.value);
-    ElMessage.success(
-      selectedZoneIds.value.length === 0 ? '已收回全部库区权限' : '可作业库区已保存'
-    );
-    zoneDialogVisible.value = false;
-    await load();
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '保存库区失败'));
-  } finally {
-    zoneSubmitting.value = false;
-  }
-}
-
-// ── 停用 / 启用 ───────────────────────────────────────
-
-async function toggleActive(row: EmployeeDto): Promise<void> {
-  const next = !row.isActive;
-
-  try {
-    await ElMessageBox.confirm(
-      next
-        ? `确认启用员工「${row.employeeName}」？`
-        : `停用后该员工不能再领取拣货任务。确认停用「${row.employeeName}」？`,
-      next ? '启用员工' : '停用员工',
-      { type: 'warning', confirmButtonText: next ? '确认启用' : '确认停用', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-
-  busyId.value = row.id;
-  try {
-    await setEmployeeActive(row.id, next);
-    ElMessage.success(next ? '已启用' : '已停用');
-    await load();
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '操作失败'));
-  } finally {
-    busyId.value = null;
-  }
-}
-
 onMounted(async () => {
-  await Promise.all([load(), loadLookups()]);
+  await Promise.all([vm.load(), vm.loadLookups()]);
 });
 </script>
 
@@ -202,92 +149,66 @@ onMounted(async () => {
     <div class="wms-page__header">
       <h2 class="wms-page__title">员工</h2>
       <div class="wms-actions">
-        <span class="wms-page__meta">共 {{ rows.length }} 人</span>
-        <el-button type="primary" @click="openCreate">新建员工</el-button>
+        <span class="wms-page__meta">共 {{ vm.total }} 人</span>
+        <el-button type="primary" @click="vm.openCreate()">新建员工</el-button>
       </div>
     </div>
 
     <div class="wms-panel">
-      <el-table v-loading="loading" :data="rows" class="wms-table" border>
-        <el-table-column prop="employeeNo" label="工号" width="160" />
-        <el-table-column prop="employeeName" label="姓名" width="160" />
-        <el-table-column label="可作业库区" min-width="280">
-          <template #default="{ row }">
-            <template v-if="row.zoneIds.length > 0">
-              <el-tag v-for="zoneId in row.zoneIds" :key="zoneId" size="small" effect="plain" class="wms-zone-tag">
-                {{ zoneLabel(zoneId) }}
-              </el-tag>
-            </template>
-            <!-- 没有库区意味着该员工领取不到任何拣货任务，必须显式提示而不是留空 -->
-            <span v-else class="wms-none">未绑定（领不到拣货任务）</span>
+      <DataTable :columns="columns" :rows="vm.rows" :loading="vm.loading" empty-text="还没有维护员工">
+        <template #zones="{ row }">
+          <template v-if="row.zoneIds.length > 0">
+            <el-tag
+              v-for="zoneId in row.zoneIds"
+              :key="zoneId"
+              size="small"
+              effect="plain"
+              class="wms-zone-tag"
+            >{{ vm.zoneLabel(zoneId) }}</el-tag>
           </template>
-        </el-table-column>
-        <el-table-column label="状态" width="100" align="center">
-          <template #default="{ row }">
-            <el-tag :type="row.isActive ? 'success' : 'info'" size="small">
-              {{ row.isActive ? '启用' : '停用' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="200" align="center" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="primary" @click="openZones(row)">可作业库区</el-button>
-            <el-button
-              link
-              :type="row.isActive ? 'danger' : 'success'"
-              :loading="busyId === row.id"
-              @click="toggleActive(row)"
-            >{{ row.isActive ? '停用' : '启用' }}</el-button>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <div class="wms-empty">还没有维护员工</div>
+          <!-- 没有库区意味着领不到任何拣货任务，必须显式提示而不是留空 -->
+          <span v-else class="wms-none">未绑定（领不到拣货任务）</span>
         </template>
-      </el-table>
+
+        <template #actions="{ row }">
+          <el-button link type="primary" @click="vm.openEdit(row)">编辑</el-button>
+          <el-button link type="primary" @click="vm.openZones(row)">可作业库区</el-button>
+          <el-button
+            link
+            :type="row.isActive ? 'danger' : 'success'"
+            :loading="vm.busyId === row.id"
+            @click="vm.toggleActive(row)"
+          >{{ row.isActive ? '停用' : '启用' }}</el-button>
+        </template>
+      </DataTable>
 
       <div class="wms-tip">
         主数据只停用不删除：历史拣货任务与库存流水都引用着操作人，硬删会让这些记录查不出是谁做的。
       </div>
     </div>
 
-    <!-- 基本信息 -->
-    <el-dialog v-model="dialogVisible" :title="title" width="480px">
-      <el-form label-width="88px">
-        <el-form-item label="工号" :required="!isEdit">
-          <el-input v-model="form.employeeNo" :disabled="isEdit" placeholder="如 E0001，最多 32 字" />
-        </el-form-item>
-        <div v-for="msg in fieldErrors.employeeNo ?? fieldErrors.EmployeeNo ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
+    <FormDialog
+      v-model="vm.dialogVisible"
+      :title="vm.dialogTitle"
+      :fields="fields"
+      :form="vm.form"
+      :errors="vm.fieldErrors"
+      :submitting="vm.submitting"
+      :is-edit="vm.isEdit"
+      :width="'480px'"
+      :label-width="'88px'"
+      :tip="formTip"
+      @submit="vm.submit()"
+    />
 
-        <el-form-item label="姓名">
-          <el-input v-model="form.employeeName" placeholder="如 张三，最多 50 字" />
-        </el-form-item>
-        <div v-for="msg in fieldErrors.employeeName ?? fieldErrors.EmployeeName ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
-
-        <div v-if="isEdit" class="wms-tip wms-tip--form">
-          工号不可改：它是与登录凭据关联的字段，改工号会让历史经手记录对不上人。
-        </div>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 可作业库区 -->
-    <el-dialog v-model="zoneDialogVisible" title="可作业库区" width="560px">
+    <!-- 可作业库区：整体替换语义，按仓库分组勾选 -->
+    <el-dialog v-model="vm.zoneDialogVisible" title="可作业库区" width="560px">
       <p class="wms-dialog-hint">
         决定该员工在 PDA 上能看到哪些库区的拣货任务。保存为整体替换：不勾就代表收回权限。
       </p>
 
-      <el-checkbox-group v-model="selectedZoneIds" class="wms-zone-groups">
-        <div v-for="group in zoneGroups" :key="group.warehouse.id" class="wms-zone-group">
+      <el-checkbox-group v-model="vm.selectedZoneIds" class="wms-zone-groups">
+        <div v-for="group in vm.zoneGroups" :key="group.warehouse.id" class="wms-zone-group">
           <div class="wms-zone-group__title">{{ group.warehouse.warehouseCode }} {{ group.warehouse.warehouseName }}</div>
           <div class="wms-zone-group__items">
             <el-checkbox v-for="zone in group.zones" :key="zone.id" :value="zone.id">
@@ -297,84 +218,12 @@ onMounted(async () => {
         </div>
       </el-checkbox-group>
 
-      <div v-if="zoneGroups.length === 0" class="wms-none">没有可绑定的库区（实体仓下还没有启用库区）</div>
+      <div v-if="vm.zoneGroups.length === 0" class="wms-none">没有可绑定的库区（实体仓下还没有启用库区）</div>
 
       <template #footer>
-        <el-button @click="zoneDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="zoneSubmitting" @click="submitZones">保存</el-button>
+        <el-button @click="vm.zoneDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="vm.zoneSubmitting" @click="vm.submitZones()">保存</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
-
-<style scoped>
-.wms-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--wms-space-3);
-}
-
-.wms-page__meta {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
-.wms-zone-tag {
-  margin-right: var(--wms-space-1);
-  margin-bottom: var(--wms-space-1);
-}
-
-.wms-none {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
-.wms-tip {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-  margin-top: var(--wms-space-2);
-}
-
-.wms-tip--form {
-  padding-left: 88px;
-  margin-bottom: var(--wms-space-2);
-}
-
-.wms-dialog-hint {
-  margin: 0 0 var(--wms-space-3);
-  color: var(--wms-text-regular);
-  font-size: 12px;
-}
-
-.wms-zone-groups {
-  display: block;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.wms-zone-group {
-  margin-bottom: var(--wms-space-3);
-}
-
-.wms-zone-group__title {
-  font-weight: 600;
-  margin-bottom: var(--wms-space-1);
-}
-
-.wms-zone-group__items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--wms-space-2);
-}
-
-.wms-field-error {
-  color: var(--wms-danger);
-  font-size: 12px;
-  padding-left: 88px;
-}
-
-.wms-empty {
-  color: var(--wms-text-muted);
-  padding: var(--wms-space-6) 0;
-}
-</style>

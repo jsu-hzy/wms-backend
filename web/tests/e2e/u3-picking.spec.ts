@@ -107,8 +107,10 @@ test('拣货全流程：领取 → 开始 → 扫码 → 提交，库存同步�
   await scanDialog.getByRole('button', { name: '确定' }).click();
   await expect(scanDialog).toBeHidden();
 
-  // 已拣数量应等于需求数量（读表格里的数字列）
-  await expect(row.locator('td').nth(5)).toContainText('5.0000');
+  // 已拣数量应等于需求数量（读表格里的数字列）。
+  // 数量列现在按「最多 4 位、去掉尾随 0」展示，5.0000 会渲染成 5；
+  // 断言数字本身而不是补零格式，否则等于把展示格式写进用例。
+  await expect(row.locator('td').nth(5)).toHaveText('5');
 
   // 6) 提交：二次确认后扣减库存 → 待发货(4)
   await row.getByRole('button', { name: '提交' }).click();

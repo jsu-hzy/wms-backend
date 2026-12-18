@@ -9,9 +9,11 @@ import {
   PLAN_STATUS_TAG,
   type StocktakePlanDto
 } from '@/api/stocktake';
-import { listWarehouses } from '@/api/masterData';
+import { warehouseApi } from '@/api/masterData';
 import { extractFieldErrors, extractMessage } from '@/api/http';
 import { useCatalogStore } from '@/stores/catalog';
+import DataTable from '@/components/DataTable.vue';
+import type { Column } from '@/core/table';
 
 const catalog = useCatalogStore();
 
@@ -40,6 +42,37 @@ const form = reactive({
 });
 
 const physicalWarehouses = computed(() => warehouses.value.filter((item) => !item.isVirtual));
+
+const columns: Column<StocktakePlanDto>[] = [
+  { key: 'no', label: '计划单号', prop: 'planNo', width: 180 },
+  { key: 'name', label: '名称', minWidth: 140, text: (row) => row.planName ?? '—' },
+  { key: 'warehouse', label: '仓库', width: 110, align: 'center', text: (row) => catalog.warehouseLabel(row.warehouseId) },
+  { key: 'date', label: '计划日期', width: 130, align: 'center', text: (row) => row.plannedDate },
+  {
+    key: 'progress',
+    label: '进度',
+    width: 160,
+    align: 'center',
+    text: (row) => `${row.countedLines} / ${row.totalLines}`
+  },
+  {
+    key: 'variance',
+    label: '差异行',
+    width: 100,
+    align: 'center',
+    text: (row) => String(row.varianceLines),
+    className: (row) => (row.varianceLines > 0 ? 'wms-bad' : '')
+  },
+  { key: 'blind', label: '盲盘', width: 80, align: 'center', text: (row) => (row.blindCount ? '是' : '否') },
+  {
+    key: 'status',
+    label: '状态',
+    width: 110,
+    align: 'center',
+    tag: (row) => ({ text: PLAN_STATUS_LABEL[row.status] ?? String(row.status), type: PLAN_STATUS_TAG[row.status] ?? 'info' })
+  },
+  { key: 'actions', label: '操作', width: 90, align: 'center', fixed: 'right', slot: 'actions' }
+];
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -97,7 +130,7 @@ function openDetail(row: StocktakePlanDto): void {
 
 onMounted(async () => {
   try {
-    warehouses.value = await listWarehouses();
+    warehouses.value = await warehouseApi.list();
   } catch {
     // 仓库加载失败只影响建计划的下拉
   }
@@ -123,45 +156,16 @@ onMounted(async () => {
         <el-button type="primary" @click="load">查询</el-button>
       </div>
 
-      <el-table v-loading="loading" :data="rows" class="wms-table" border>
-        <el-table-column prop="planNo" label="计划单号" width="180" />
-        <el-table-column prop="planName" label="名称" min-width="140">
-          <template #default="{ row }">{{ row.planName ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="仓库" width="110" align="center">
-          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
-        </el-table-column>
-        <el-table-column label="计划日期" width="130" align="center">
-          <template #default="{ row }">{{ row.plannedDate }}</template>
-        </el-table-column>
-        <el-table-column label="进度" width="160" align="center">
-          <template #default="{ row }">{{ row.countedLines }} / {{ row.totalLines }}</template>
-        </el-table-column>
-        <el-table-column label="差异行" width="100" align="center">
-          <template #default="{ row }">
-            <span :class="row.varianceLines > 0 ? 'wms-bad' : ''">{{ row.varianceLines }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="盲盘" width="80" align="center">
-          <template #default="{ row }">{{ row.blindCount ? '是' : '否' }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="110" align="center">
-          <template #default="{ row }">
-            <el-tag :type="PLAN_STATUS_TAG[row.status] ?? 'info'" size="small">
-              {{ PLAN_STATUS_LABEL[row.status] ?? row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="90" fixed="right" align="center">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">打开</el-button>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <div class="wms-empty">还没有盘点计划，点右上角新建（会按当前账面生成快照）</div>
+      <DataTable
+        :columns="columns"
+        :rows="rows"
+        :loading="loading"
+        empty-text="还没有盘点计划，点右上角新建（会按当前账面生成快照）"
+      >
+        <template #actions="{ row }">
+          <el-button link type="primary" @click="openDetail(row)">打开</el-button>
         </template>
-      </el-table>
+      </DataTable>
     </div>
 
     <el-dialog v-model="createVisible" title="新建盘点计划" width="520px">
@@ -201,29 +205,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.wms-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--wms-space-3);
-}
-
-.wms-page__meta {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
-.wms-bad {
-  color: var(--wms-danger);
-  font-weight: 600;
-}
-
+/* 盲盘开关后的行内说明，仅本页使用；通用样式已在 tokens.css */
 .wms-tip {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
-.wms-empty {
-  color: var(--wms-text-muted);
-  padding: var(--wms-space-6) 0;
+  margin-left: var(--wms-space-2);
+  margin-top: 0;
 }
 </style>

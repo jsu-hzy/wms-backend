@@ -44,7 +44,9 @@ test('登录成功后进入物料列表并渲染表格数据', async ({ page }) 
   await expect(page.getByRole('menuitem', { name: '物料' })).toBeVisible();
 
   // 数字/状态列的基本规范：状态用标签而不是纯文本
-  await expect(page.locator('.el-tag').first()).toBeVisible();
+  // 必须限定在表体里：Element Plus 会在 .hidden-columns 里复制一份单元格内容用于测宽，
+  // 那部分 visibility: hidden，不限定范围会命中的是这份量宽用的影子节点。
+  await expect(page.locator('.el-table__body .el-tag').first()).toBeVisible();
 });
 
 test('刷新页面后仍保持登录（token 在 localStorage，权限点通过 /auth/me 补回）', async ({ page }) => {

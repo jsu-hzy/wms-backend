@@ -1,38 +1,36 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { computed, onMounted, reactive } from 'vue';
+import DataTable from '@/components/DataTable.vue';
+import FormDialog from '@/components/FormDialog.vue';
+import type { FormField } from '@/components/FormDialog.vue';
+import { CrudPage } from '@/core/crudPage';
+import type { Column } from '@/core/table';
+import { formatCapacity } from '@/core/format';
 import {
-  listWarehouses,
-  createWarehouse,
-  updateWarehouse,
-  setWarehouseActive,
-  listZones,
-  createZone,
-  updateZone,
-  setZoneActive,
-  listLocations,
-  createLocation,
-  updateLocation,
-  setLocationActive
+  locationApi,
+  warehouseApi,
+  zoneApi,
+  type CreateLocationPayload,
+  type CreateWarehousePayload,
+  type CreateZonePayload,
+  type UpdateLocationPayload,
+  type UpdateWarehousePayload,
+  type UpdateZonePayload
 } from '@/api/masterData';
-import { extractFieldErrors, extractMessage } from '@/api/http';
+import { ElMessage } from 'element-plus';
+import { extractMessage } from '@/api/http';
+import { useCatalogStore } from '@/stores/catalog';
 import type { LocationDto, WarehouseDto, ZoneDto } from '@/api/types';
 
+/**
+ * 仓库 → 库区 → 货位，三层归属写在一个页面里。
+ * 三套「列表 + 表单 + 停用」是同一个流程，各写一遍就是三份重复，
+ * 所以三个实体各自继承 CrudPage，只声明自己的表单与提交映射。
+ */
+const catalog = useCatalogStore();
+
 type TabName = 'warehouse' | 'zone' | 'location';
-
-const activeTab = ref<TabName>('warehouse');
-
-const warehouses = ref<WarehouseDto[]>([]);
-const zones = ref<ZoneDto[]>([]);
-const locations = ref<LocationDto[]>([]);
-const loading = ref(false);
-const busyId = ref<number | null>(null);
-
-/** 在途虚拟仓不参与货位管理：库区/货位的所属仓库下拉必须过滤掉它 */
-const physicalWarehouses = computed(() => warehouses.value.filter((item) => !item.isVirtual));
-
-const zoneFilter = ref<number | ''>('');
-const locationZoneFilter = ref<number | ''>('');
+const activeTab = reactive<{ name: TabName }>({ name: 'warehouse' });
 
 /**
  * 库区类型不只是分类，它决定系统行为：
@@ -53,455 +51,459 @@ const ZONE_TYPE_LABEL: Record<number, string> = Object.fromEntries(
   ZONE_TYPES.map((item) => [item.value, item.label])
 );
 
-const currentZoneHint = computed(
-  () => ZONE_TYPES.find((item) => item.value === zoneForm.zoneType)?.hint ?? ''
-);
-
-// ── 通用 ──────────────────────────────────────────────
-
-const warehouseById = computed(() => new Map(warehouses.value.map((item) => [item.id, item])));
-const zoneById = computed(() => new Map(zones.value.map((item) => [item.id, item])));
-
-function warehouseLabel(id: number): string {
-  return warehouseById.value.get(id)?.warehouseCode ?? `#${id}`;
+function zoneTypeLabel(value: number): string {
+  return ZONE_TYPE_LABEL[value] ?? String(value);
 }
 
-function zoneLabel(id: number): string {
-  return zoneById.value.get(id)?.zoneCode ?? `#${id}`;
+/** 在途虚拟仓不参与货位管理：库区/货位的所属仓库下拉必须过滤掉它。 */
+function physicalWarehouses(): WarehouseDto[] {
+  return catalog.warehouses.filter((item) => !item.isVirtual);
 }
 
-/** 库区下拉用「仓库/库区」两级显示，避免同编码库区在不同仓库下看混 */
-function zoneOptionLabel(zone: ZoneDto): string {
-  return `${warehouseLabel(zone.warehouseId)} / ${zone.zoneCode}`;
-}
-
-async function loadAll(): Promise<void> {
-  loading.value = true;
-  try {
-    const [warehouseList, zoneList, locationList] = await Promise.all([
-      listWarehouses(),
-      listZones(),
-      listLocations()
-    ]);
-    warehouses.value = warehouseList;
-    zones.value = zoneList;
-    locations.value = locationList;
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '加载主数据失败'));
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function refreshWarehouses(): Promise<void> {
-  warehouses.value = await listWarehouses();
-}
-
-async function refreshZones(): Promise<void> {
-  zones.value = await listZones();
-  // 库区变了，货位列表里的库区名也要跟着更新
-  locations.value = await listLocations();
-}
-
-async function refreshLocations(): Promise<void> {
-  locations.value = await listLocations();
+function warehouseOptions(): { label: string; value: number }[] {
+  return physicalWarehouses().map((item) => ({
+    label: `${item.warehouseCode} ${item.warehouseName}`,
+    value: item.id
+  }));
 }
 
 // ── 仓库 ──────────────────────────────────────────────
 
-const warehouseDialog = ref(false);
-const warehouseSubmitting = ref(false);
-const editingWarehouseId = ref<number | null>(null);
-const warehouseErrors = ref<Record<string, string[]>>({});
-
-const warehouseForm = reactive({ warehouseCode: '', warehouseName: '' });
-const isEditWarehouse = computed(() => editingWarehouseId.value !== null);
-
-function openWarehouseCreate(): void {
-  editingWarehouseId.value = null;
-  warehouseForm.warehouseCode = '';
-  warehouseForm.warehouseName = '';
-  warehouseErrors.value = {};
-  warehouseDialog.value = true;
+interface WarehouseForm {
+  warehouseCode: string;
+  warehouseName: string;
 }
 
-function openWarehouseEdit(row: WarehouseDto): void {
-  editingWarehouseId.value = row.id;
-  warehouseForm.warehouseCode = row.warehouseCode;
-  warehouseForm.warehouseName = row.warehouseName;
-  warehouseErrors.value = {};
-  warehouseDialog.value = true;
-}
+class WarehousePage extends CrudPage<WarehouseDto, WarehouseForm, CreateWarehousePayload, UpdateWarehousePayload> {
+  protected readonly entityName = '仓库';
+  protected readonly api = warehouseApi;
 
-async function submitWarehouse(): Promise<void> {
-  warehouseErrors.value = {};
-
-  if (!warehouseForm.warehouseName.trim()) {
-    ElMessage.warning('仓库名称不能为空');
-    return;
+  protected get createdMessage(): string {
+    return '仓库已创建';
   }
 
-  if (!isEditWarehouse.value && !warehouseForm.warehouseCode.trim()) {
-    ElMessage.warning('仓库编码不能为空');
-    return;
+  protected emptyForm(): WarehouseForm {
+    return { warehouseCode: '', warehouseName: '' };
   }
 
-  warehouseSubmitting.value = true;
-  try {
-    if (isEditWarehouse.value) {
-      await updateWarehouse(editingWarehouseId.value!, { warehouseName: warehouseForm.warehouseName });
-      ElMessage.success('已保存');
-    } else {
-      await createWarehouse({
-        warehouseCode: warehouseForm.warehouseCode,
-        warehouseName: warehouseForm.warehouseName,
-        // 固定 false：在途仓不是真仓库，不参与货位管理，报表也要排除它。
-        // 让用户随手勾出第二个「在途仓」，总库存会被算两遍且很难发现。
-        isVirtual: false
-      });
-      ElMessage.success('仓库已创建');
+  protected fromRow(row: WarehouseDto): Partial<WarehouseForm> {
+    return { warehouseCode: row.warehouseCode, warehouseName: row.warehouseName };
+  }
+
+  protected validate(form: WarehouseForm): string | null {
+    if (!form.warehouseName.trim()) return '仓库名称不能为空';
+    if (!this.isEdit && !form.warehouseCode.trim()) return '仓库编码不能为空';
+    return null;
+  }
+
+  protected toCreate(form: WarehouseForm): CreateWarehousePayload {
+    // 固定 false：在途仓不是真仓库，不参与货位管理、报表也要排除，
+    // 让用户随手勾出第二个「在途仓」，总库存会被算两遍且很难发现。
+    return { warehouseCode: form.warehouseCode, warehouseName: form.warehouseName, isVirtual: false };
+  }
+
+  protected toUpdate(form: WarehouseForm): UpdateWarehousePayload {
+    return { warehouseName: form.warehouseName };
+  }
+
+  protected stopHint(row: WarehouseDto): string {
+    return `停用后该仓库不能再被收货/要料单选用（若下面还有启用的库区，后端会拒绝）。确认停用「${row.warehouseCode}」？`;
+  }
+
+  async load(): Promise<void> {
+    this.loading = true;
+    try {
+      await catalog.reload();
+      this.rows = catalog.warehouses;
+    } catch (error) {
+      ElMessage.error(extractMessage(error, '加载仓库失败'));
+    } finally {
+      this.loading = false;
     }
-
-    warehouseDialog.value = false;
-    await refreshWarehouses();
-  } catch (error) {
-    warehouseErrors.value = extractFieldErrors(error);
-    ElMessage.error(extractMessage(error, '保存失败'));
-  } finally {
-    warehouseSubmitting.value = false;
-  }
-}
-
-async function toggleWarehouse(row: WarehouseDto): Promise<void> {
-  const next = !row.isActive;
-
-  try {
-    await ElMessageBox.confirm(
-      next
-        ? `确认启用仓库「${row.warehouseCode}」？`
-        : `停用后该仓库不能再被收货/要料单选用（若下面还有启用的库区，后端会拒绝）。确认停用「${row.warehouseCode}」？`,
-      next ? '启用仓库' : '停用仓库',
-      { type: 'warning', confirmButtonText: next ? '确认启用' : '确认停用', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-
-  busyId.value = row.id;
-  try {
-    await setWarehouseActive(row.id, next);
-    ElMessage.success(next ? '已启用' : '已停用');
-    await refreshWarehouses();
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '操作失败'));
-  } finally {
-    busyId.value = null;
   }
 }
 
 // ── 库区 ──────────────────────────────────────────────
 
-const zoneDialog = ref(false);
-const zoneSubmitting = ref(false);
-const editingZoneId = ref<number | null>(null);
-const zoneErrors = ref<Record<string, string[]>>({});
-
-const zoneForm = reactive({
-  zoneCode: '',
-  zoneName: '',
-  warehouseId: undefined as number | undefined,
-  zoneType: 2
-});
-
-const isEditZone = computed(() => editingZoneId.value !== null);
-
-const filteredZones = computed(() =>
-  zoneFilter.value === '' ? zones.value : zones.value.filter((item) => item.warehouseId === zoneFilter.value)
-);
-
-function openZoneCreate(): void {
-  editingZoneId.value = null;
-  zoneForm.zoneCode = '';
-  zoneForm.zoneName = '';
-  zoneForm.warehouseId = physicalWarehouses.value[0]?.id;
-  zoneForm.zoneType = 2;
-  zoneErrors.value = {};
-  zoneDialog.value = true;
+interface ZoneForm {
+  zoneCode: string;
+  zoneName: string;
+  warehouseId: number | undefined;
+  zoneType: number;
 }
 
-function openZoneEdit(row: ZoneDto): void {
-  editingZoneId.value = row.id;
-  zoneForm.zoneCode = row.zoneCode;
-  zoneForm.zoneName = row.zoneName;
-  zoneForm.warehouseId = row.warehouseId;
-  zoneForm.zoneType = row.zoneType;
-  zoneErrors.value = {};
-  zoneDialog.value = true;
-}
+class ZonePage extends CrudPage<ZoneDto, ZoneForm, CreateZonePayload, UpdateZonePayload> {
+  protected readonly entityName = '库区';
+  protected readonly api = zoneApi;
 
-async function submitZone(): Promise<void> {
-  zoneErrors.value = {};
+  warehouseFilter: number | '' = '';
 
-  if (!zoneForm.zoneName.trim()) {
-    ElMessage.warning('库区名称不能为空');
-    return;
+  protected get createdMessage(): string {
+    return '库区已创建';
   }
 
-  if (!isEditZone.value && !zoneForm.zoneCode.trim()) {
-    ElMessage.warning('库区编码不能为空');
-    return;
+  protected emptyForm(): ZoneForm {
+    return {
+      zoneCode: '',
+      zoneName: '',
+      warehouseId: physicalWarehouses()[0]?.id,
+      zoneType: 2
+    };
   }
 
-  if (!zoneForm.warehouseId) {
-    ElMessage.warning('请选择所属仓库');
-    return;
+  protected fromRow(row: ZoneDto): Partial<ZoneForm> {
+    return {
+      zoneCode: row.zoneCode,
+      zoneName: row.zoneName,
+      warehouseId: row.warehouseId,
+      zoneType: row.zoneType
+    };
   }
 
-  zoneSubmitting.value = true;
-  try {
-    if (isEditZone.value) {
-      // 所属仓库不可改：改归属会让已存在的货位与在库库存指向另一座仓，属于数据迁移
-      await updateZone(editingZoneId.value!, {
-        zoneName: zoneForm.zoneName,
-        zoneType: zoneForm.zoneType
-      });
-      ElMessage.success('已保存');
-    } else {
-      await createZone({
-        zoneCode: zoneForm.zoneCode,
-        zoneName: zoneForm.zoneName,
-        warehouseId: zoneForm.warehouseId,
-        zoneType: zoneForm.zoneType
-      });
-      ElMessage.success('库区已创建');
+  protected resetFilters(): void {
+    this.warehouseFilter = '';
+  }
+
+  protected validate(form: ZoneForm): string | null {
+    if (!form.zoneName.trim()) return '库区名称不能为空';
+    if (!this.isEdit && !form.zoneCode.trim()) return '库区编码不能为空';
+    if (!form.warehouseId) return '请选择所属仓库';
+    return null;
+  }
+
+  protected toCreate(form: ZoneForm): CreateZonePayload {
+    return {
+      zoneCode: form.zoneCode,
+      zoneName: form.zoneName,
+      warehouseId: form.warehouseId as number,
+      zoneType: form.zoneType
+    };
+  }
+
+  protected toUpdate(form: ZoneForm): UpdateZonePayload {
+    // 所属仓库不可改：改归属会让已存在的货位与在库库存指向另一座仓，属于数据迁移
+    return { zoneName: form.zoneName, zoneType: form.zoneType };
+  }
+
+  protected stopHint(row: ZoneDto): string {
+    return `停用后该库区下的货位不能再收发货。确认停用「${row.zoneCode}」？`;
+  }
+
+  get rows_(): ZoneDto[] {
+    if (this.warehouseFilter === '') return this.rows;
+    return this.rows.filter((item) => item.warehouseId === this.warehouseFilter);
+  }
+
+  async load(): Promise<void> {
+    this.loading = true;
+    try {
+      await catalog.reload();
+      this.rows = catalog.zones;
+    } catch (error) {
+      ElMessage.error(extractMessage(error, '加载库区失败'));
+    } finally {
+      this.loading = false;
     }
-
-    zoneDialog.value = false;
-    await refreshZones();
-  } catch (error) {
-    zoneErrors.value = extractFieldErrors(error);
-    ElMessage.error(extractMessage(error, '保存失败'));
-  } finally {
-    zoneSubmitting.value = false;
-  }
-}
-
-async function toggleZone(row: ZoneDto): Promise<void> {
-  const next = !row.isActive;
-
-  try {
-    await ElMessageBox.confirm(
-      next ? `确认启用库区「${row.zoneCode}」？` : `停用后该库区下的货位不能再收发货。确认停用「${row.zoneCode}」？`,
-      next ? '启用库区' : '停用库区',
-      { type: 'warning', confirmButtonText: next ? '确认启用' : '确认停用', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-
-  busyId.value = row.id;
-  try {
-    await setZoneActive(row.id, next);
-    ElMessage.success(next ? '已启用' : '已停用');
-    await refreshZones();
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '操作失败'));
-  } finally {
-    busyId.value = null;
   }
 }
 
 // ── 货位 ──────────────────────────────────────────────
 
-const locationDialog = ref(false);
-const locationSubmitting = ref(false);
-const editingLocationId = ref<number | null>(null);
-const locationErrors = ref<Record<string, string[]>>({});
+interface LocationForm {
+  locationCode: string;
+  warehouseId: number | undefined;
+  zoneId: number | undefined;
+  maxCapacity: number;
+  isMixAllowed: boolean;
+  pickSequence: number;
+}
 
-const locationForm = reactive({
-  locationCode: '',
-  warehouseId: undefined as number | undefined,
-  zoneId: undefined as number | undefined,
-  maxCapacity: 0,
-  isMixAllowed: true,
-  pickSequence: 0
+class LocationPage extends CrudPage<LocationDto, LocationForm, CreateLocationPayload, UpdateLocationPayload> {
+  protected readonly entityName = '货位';
+  protected readonly api = locationApi;
+
+  zoneFilter: number | '' = '';
+
+  protected get createdMessage(): string {
+    return '货位已创建';
+  }
+
+  protected emptyForm(): LocationForm {
+    return {
+      locationCode: '',
+      warehouseId: physicalWarehouses()[0]?.id,
+      zoneId: undefined,
+      maxCapacity: 0,
+      isMixAllowed: true,
+      pickSequence: 0
+    };
+  }
+
+  protected fromRow(row: LocationDto): Partial<LocationForm> {
+    const zone = catalog.zones.find((item) => item.id === row.zoneId);
+    return {
+      locationCode: row.locationCode,
+      warehouseId: zone?.warehouseId,
+      zoneId: row.zoneId,
+      maxCapacity: row.maxCapacity,
+      isMixAllowed: row.isMixAllowed,
+      pickSequence: row.pickSequence
+    };
+  }
+
+  protected resetFilters(): void {
+    this.zoneFilter = '';
+  }
+
+  protected validate(form: LocationForm): string | null {
+    if (!this.isEdit && !form.locationCode.trim()) return '货位编码不能为空';
+    if (!form.zoneId) return '请选择所属库区';
+    return null;
+  }
+
+  protected toCreate(form: LocationForm): CreateLocationPayload {
+    return {
+      locationCode: form.locationCode,
+      zoneId: form.zoneId as number,
+      maxCapacity: form.maxCapacity,
+      isMixAllowed: form.isMixAllowed,
+      pickSequence: form.pickSequence
+    };
+  }
+
+  protected toUpdate(form: LocationForm): UpdateLocationPayload {
+    // 编码与所属库区不可改：移动货位等于把库存搬走，属于移库业务而不是主数据维护
+    return {
+      maxCapacity: form.maxCapacity,
+      isMixAllowed: form.isMixAllowed,
+      pickSequence: form.pickSequence
+    };
+  }
+
+  protected stopHint(row: LocationDto): string {
+    return `停用后该货位不能再收发货。确认停用「${row.locationCode}」？`;
+  }
+
+  /** 换了仓库必须清空库区，否则会存到另一个仓的库区下面。 */
+  onWarehouseChange(): void {
+    this.form.zoneId = undefined;
+  }
+
+  get zonesOfWarehouse(): ZoneDto[] {
+    const warehouseId = this.form.warehouseId;
+    return warehouseId ? catalog.zones.filter((item) => item.warehouseId === warehouseId) : [];
+  }
+
+  get filteredRows(): LocationDto[] {
+    if (this.zoneFilter === '') return this.rows;
+    return this.rows.filter((item) => item.zoneId === this.zoneFilter);
+  }
+
+  async load(): Promise<void> {
+    this.loading = true;
+    try {
+      await catalog.reload();
+      this.rows = catalog.locations;
+    } catch (error) {
+      ElMessage.error(extractMessage(error, '加载货位失败'));
+    } finally {
+      this.loading = false;
+    }
+  }
+}
+
+const warehousePage = reactive(new WarehousePage());
+const zonePage = reactive(new ZonePage());
+const locationPage = reactive(new LocationPage());
+
+// ── 列声明 ────────────────────────────────────────────
+
+const statusTag = (row: { isActive: boolean }) => ({
+  text: row.isActive ? '启用' : '停用',
+  type: row.isActive ? ('success' as const) : ('info' as const)
 });
 
-const isEditLocation = computed(() => editingLocationId.value !== null);
+const warehouseColumns: Column<WarehouseDto>[] = [
+  { key: 'code', label: '编码', prop: 'warehouseCode', width: 160 },
+  { key: 'name', label: '名称', prop: 'warehouseName', minWidth: 220, tooltip: true },
+  {
+    key: 'type',
+    label: '类型',
+    width: 150,
+    align: 'center',
+    // 在途虚拟仓必须显式标出来：报表统计要排除它，否则会虚增在库量
+    tag: (row) => ({
+      text: row.isVirtual ? '在途虚拟仓' : '实体仓',
+      type: row.isVirtual ? 'warning' : 'info',
+      plain: true
+    })
+  },
+  { key: 'active', label: '状态', width: 100, align: 'center', tag: statusTag },
+  { key: 'actions', label: '操作', width: 150, align: 'center', fixed: 'right', slot: 'actions' }
+];
 
-/** 货位表单里的库区下拉：先按仓库过滤，避免跨仓选错 */
-const zonesOfWarehouse = computed(() =>
-  locationForm.warehouseId
-    ? zones.value.filter((item) => item.warehouseId === locationForm.warehouseId)
-    : []
-);
+const zoneColumns: Column<ZoneDto>[] = [
+  { key: 'code', label: '编码', prop: 'zoneCode', width: 150 },
+  { key: 'name', label: '名称', prop: 'zoneName', minWidth: 180, tooltip: true },
+  {
+    key: 'type',
+    label: '类型',
+    width: 120,
+    align: 'center',
+    tag: (row) => ({
+      text: zoneTypeLabel(row.zoneType),
+      type: row.zoneType === 1 || row.zoneType === 6 ? 'warning' : 'info',
+      plain: true
+    })
+  },
+  {
+    key: 'warehouse',
+    label: '所属仓库',
+    width: 140,
+    text: (row) => catalog.warehouseLabel(row.warehouseId)
+  },
+  { key: 'active', label: '状态', width: 100, align: 'center', tag: statusTag },
+  { key: 'actions', label: '操作', width: 150, align: 'center', fixed: 'right', slot: 'actions' }
+];
 
-const filteredLocations = computed(() =>
-  locationZoneFilter.value === ''
-    ? locations.value
-    : locations.value.filter((item) => item.zoneId === locationZoneFilter.value)
-);
-
-/** 货位列表里显示所属仓库，需要从库区反查 */
-function warehouseOfZone(zoneId: number): string {
-  const zone = zoneById.value.get(zoneId);
-  return zone ? warehouseLabel(zone.warehouseId) : '—';
-}
-
-function onLocationWarehouseChange(): void {
-  // 换仓库必须清空库区：留着上一个仓库的库区，保存时会被后端按"库区不存在"拒绝，
-  // 或者更糟 —— 建到另一个仓的库区下面
-  locationForm.zoneId = undefined;
-}
-
-function openLocationCreate(): void {
-  editingLocationId.value = null;
-  locationForm.locationCode = '';
-  locationForm.warehouseId = physicalWarehouses.value[0]?.id;
-  locationForm.zoneId = undefined;
-  locationForm.maxCapacity = 0;
-  locationForm.isMixAllowed = true;
-  locationForm.pickSequence = 0;
-  locationErrors.value = {};
-  locationDialog.value = true;
-}
-
-function openLocationEdit(row: LocationDto): void {
-  const zone = zoneById.value.get(row.zoneId);
-
-  editingLocationId.value = row.id;
-  locationForm.locationCode = row.locationCode;
-  locationForm.warehouseId = zone?.warehouseId;
-  locationForm.zoneId = row.zoneId;
-  locationForm.maxCapacity = row.maxCapacity;
-  locationForm.isMixAllowed = row.isMixAllowed;
-  locationForm.pickSequence = row.pickSequence;
-  locationErrors.value = {};
-  locationDialog.value = true;
-}
-
-async function submitLocation(): Promise<void> {
-  locationErrors.value = {};
-
-  if (!isEditLocation.value && !locationForm.locationCode.trim()) {
-    ElMessage.warning('货位编码不能为空');
-    return;
-  }
-
-  if (!locationForm.zoneId) {
-    ElMessage.warning('请选择所属库区');
-    return;
-  }
-
-  locationSubmitting.value = true;
-  try {
-    if (isEditLocation.value) {
-      // 编码与所属库区不可改：移动货位等于把库存搬走，属于移库业务而不是主数据维护
-      await updateLocation(editingLocationId.value!, {
-        maxCapacity: locationForm.maxCapacity,
-        isMixAllowed: locationForm.isMixAllowed,
-        pickSequence: locationForm.pickSequence
-      });
-      ElMessage.success('已保存');
-    } else {
-      await createLocation({
-        locationCode: locationForm.locationCode,
-        zoneId: locationForm.zoneId,
-        maxCapacity: locationForm.maxCapacity,
-        isMixAllowed: locationForm.isMixAllowed,
-        pickSequence: locationForm.pickSequence
-      });
-      ElMessage.success('货位已创建');
+const locationColumns: Column<LocationDto>[] = [
+  { key: 'code', label: '编码', prop: 'locationCode', width: 180, tooltip: true },
+  {
+    key: 'warehouse',
+    label: '所属仓库',
+    width: 140,
+    text: (row) => {
+      const zone = catalog.zones.find((item) => item.id === row.zoneId);
+      return zone ? catalog.warehouseLabel(zone.warehouseId) : '—';
     }
+  },
+  { key: 'zone', label: '所属库区', width: 150, text: (row) => catalog.zoneLabel(row.zoneId) },
+  { key: 'capacity', label: '容量上限', width: 130, align: 'right', num: (row) => formatCapacity(row.maxCapacity) },
+  { key: 'mix', label: '混放', width: 90, align: 'center', text: (row) => (row.isMixAllowed ? '允许' : '禁止') },
+  { key: 'sequence', label: '拣货顺序', prop: 'pickSequence', width: 110, align: 'center' },
+  { key: 'active', label: '状态', width: 100, align: 'center', tag: statusTag },
+  { key: 'actions', label: '操作', width: 150, align: 'center', fixed: 'right', slot: 'actions' }
+];
 
-    locationDialog.value = false;
-    await refreshLocations();
-  } catch (error) {
-    locationErrors.value = extractFieldErrors(error);
-    ElMessage.error(extractMessage(error, '保存失败'));
-  } finally {
-    locationSubmitting.value = false;
+// ── 表单声明 ──────────────────────────────────────────
+
+const warehouseFields: FormField[] = [
+  { key: 'warehouseCode', label: '仓库编码', placeholder: '如 WH-02，最多 16 字', required: true, lockOnEdit: true },
+  { key: 'warehouseName', label: '仓库名称', placeholder: '如 二号成品仓，最多 64 字' }
+];
+
+const zoneFields = computed<FormField[]>(() => [
+  { key: 'zoneCode', label: '库区编码', placeholder: '如 Z-A，最多 16 字', required: true, lockOnEdit: true },
+  { key: 'zoneName', label: '库区名称', placeholder: '如 A 区存储，最多 64 字' },
+  {
+    key: 'warehouseId',
+    label: '所属仓库',
+    type: 'select',
+    required: true,
+    lockOnEdit: true,
+    options: warehouseOptions(),
+    hint: () => (zonePage.isEdit ? '所属仓库不可改：改归属等于把已有货位和库存搬到另一座仓，属于移库业务而不是主数据维护。' : '')
+  },
+  {
+    key: 'zoneType',
+    label: '库区类型',
+    type: 'select',
+    options: ZONE_TYPES.map((item) => ({ label: item.label, value: item.value })),
+    hint: (form) => ZONE_TYPES.find((item) => item.value === form.zoneType)?.hint ?? ''
   }
-}
+]);
 
-async function toggleLocation(row: LocationDto): Promise<void> {
-  const next = !row.isActive;
+const locationFields = computed<FormField[]>(() => [
+  {
+    key: 'locationCode',
+    label: '货位编码',
+    placeholder: '如 A-01-01-01，最多 32 字',
+    required: true,
+    lockOnEdit: true
+  },
+  {
+    key: 'warehouseId',
+    label: '所属仓库',
+    type: 'select',
+    lockOnEdit: true,
+    options: warehouseOptions(),
+    onChange: () => locationPage.onWarehouseChange()
+  },
+  {
+    key: 'zoneId',
+    label: '所属库区',
+    type: 'select',
+    required: true,
+    lockOnEdit: true,
+    placeholder: '先选仓库，再选库区',
+    options: locationPage.zonesOfWarehouse.map((zone) => ({
+      label: `${zone.zoneCode} ${zone.zoneName}`,
+      value: zone.id
+    })),
+    hint: () => (locationPage.isEdit ? '编码与所属库区不可改：换库区等于把库存搬到另一个位置，应该走移库业务而不是改主数据。' : '')
+  },
+  {
+    key: 'maxCapacity',
+    label: '容量上限',
+    type: 'number',
+    min: 0,
+    precision: 4,
+    step: 1,
+    hint: () => '0 表示不限'
+  },
+  { key: 'isMixAllowed', label: '允许混放', type: 'switch', hint: () => '关闭后该货位只能放同一物料同一批次' },
+  { key: 'pickSequence', label: '拣货顺序', type: 'number', min: 0, step: 1, hint: () => '越小越先拣；收货暂存位取收货区里最小者' }
+]);
 
-  try {
-    await ElMessageBox.confirm(
-      next ? `确认启用货位「${row.locationCode}」？` : `停用后该货位不能再收发货。确认停用「${row.locationCode}」？`,
-      next ? '启用货位' : '停用货位',
-      { type: 'warning', confirmButtonText: next ? '确认启用' : '确认停用', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
+const zoneFilterOptions = computed(() =>
+  physicalWarehouses().map((item) => ({ label: item.warehouseCode, value: item.id }))
+);
 
-  busyId.value = row.id;
-  try {
-    await setLocationActive(row.id, next);
-    ElMessage.success(next ? '已启用' : '已停用');
-    await refreshLocations();
-  } catch (error) {
-    ElMessage.error(extractMessage(error, '操作失败'));
-  } finally {
-    busyId.value = null;
-  }
-}
+const locationZoneOptions = computed(() =>
+  catalog.zones
+    .filter((zone) => physicalWarehouses().some((wh) => wh.id === zone.warehouseId))
+    .map((zone) => ({ label: `${catalog.warehouseLabel(zone.warehouseId)} / ${zone.zoneCode}`, value: zone.id }))
+);
 
-onMounted(loadAll);
+onMounted(async () => {
+  await catalog.reload();
+  warehousePage.rows = catalog.warehouses;
+  zonePage.rows = catalog.zones;
+  locationPage.rows = catalog.locations;
+});
 </script>
 
 <template>
-  <div class="wms-page" v-loading="loading">
+  <div class="wms-page">
     <div class="wms-page__header">
       <h2 class="wms-page__title">仓库与库区</h2>
       <span class="wms-page__meta">仓库 → 库区 → 货位，三层自上而下归属</span>
     </div>
 
     <div class="wms-panel">
-      <el-tabs v-model="activeTab">
+      <el-tabs v-model="activeTab.name">
         <!-- ── 仓库 ────────────────────────────────── -->
         <el-tab-pane label="仓库" name="warehouse">
           <div class="wms-filter">
-            <span class="wms-page__meta">共 {{ warehouses.length }} 个仓库</span>
-            <el-button type="primary" class="wms-filter__right" @click="openWarehouseCreate">新建仓库</el-button>
+            <span class="wms-page__meta">共 {{ warehousePage.total }} 个仓库</span>
+            <el-button type="primary" class="wms-filter__right" @click="warehousePage.openCreate()">新建仓库</el-button>
           </div>
 
-          <el-table :data="warehouses" class="wms-table" border>
-            <el-table-column prop="warehouseCode" label="编码" width="160" />
-            <el-table-column prop="warehouseName" label="名称" min-width="220" />
-            <el-table-column label="类型" width="150" align="center">
-              <template #default="{ row }">
-                <!-- 在途虚拟仓必须显式标出来：报表统计要排除它，否则会虚增在库量 -->
-                <el-tag :type="row.isVirtual ? 'warning' : 'info'" size="small" effect="plain">
-                  {{ row.isVirtual ? '在途虚拟仓' : '实体仓' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="状态" width="100" align="center">
-              <template #default="{ row }">
-                <el-tag :type="row.isActive ? 'success' : 'info'" size="small">
-                  {{ row.isActive ? '启用' : '停用' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="150" align="center" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openWarehouseEdit(row)">编辑</el-button>
-                <el-button
-                  link
-                  :type="row.isActive ? 'danger' : 'success'"
-                  :loading="busyId === row.id"
-                  @click="toggleWarehouse(row)"
-                >{{ row.isActive ? '停用' : '启用' }}</el-button>
-              </template>
-            </el-table-column>
-
-            <template #empty>
-              <div class="wms-empty">还没有维护仓库</div>
+          <DataTable
+            :columns="warehouseColumns"
+            :rows="warehousePage.rows"
+            empty-text="还没有维护仓库"
+          >
+            <template #actions="{ row }">
+              <el-button link type="primary" @click="warehousePage.openEdit(row)">编辑</el-button>
+              <el-button
+                link
+                :type="row.isActive ? 'danger' : 'success'"
+                :loading="warehousePage.busyId === row.id"
+                @click="warehousePage.toggleActive(row)"
+              >{{ row.isActive ? '停用' : '启用' }}</el-button>
             </template>
-          </el-table>
+          </DataTable>
 
           <div class="wms-tip">
             主数据只停用不删除：历史单据引用着这些仓库，硬删会让旧单据查不出仓库名。
@@ -512,54 +514,33 @@ onMounted(loadAll);
         <!-- ── 库区 ────────────────────────────────── -->
         <el-tab-pane label="库区" name="zone">
           <div class="wms-filter">
-            <el-select v-model="zoneFilter" placeholder="全部仓库" clearable style="width: 200px">
+            <el-select v-model="zonePage.warehouseFilter" placeholder="全部仓库" clearable style="width: 200px">
               <el-option
-                v-for="wh in physicalWarehouses"
-                :key="wh.id"
-                :label="wh.warehouseCode"
-                :value="wh.id"
+                v-for="option in zoneFilterOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
               />
             </el-select>
-            <el-button type="primary" @click="openZoneCreate">新建库区</el-button>
-            <span class="wms-page__meta">共 {{ filteredZones.length }} 个库区</span>
+            <el-button type="primary" @click="zonePage.openCreate()">新建库区</el-button>
+            <span class="wms-page__meta">共 {{ zonePage.rows_.length }} 个库区</span>
           </div>
 
-          <el-table :data="filteredZones" class="wms-table" border>
-            <el-table-column prop="zoneCode" label="编码" width="150" />
-            <el-table-column prop="zoneName" label="名称" min-width="180" />
-            <el-table-column label="类型" width="120" align="center">
-              <template #default="{ row }">
-                <el-tag :type="row.zoneType === 1 || row.zoneType === 6 ? 'warning' : 'info'" size="small" effect="plain">
-                  {{ ZONE_TYPE_LABEL[row.zoneType] ?? row.zoneType }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="所属仓库" width="140">
-              <template #default="{ row }">{{ warehouseLabel(row.warehouseId) }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="100" align="center">
-              <template #default="{ row }">
-                <el-tag :type="row.isActive ? 'success' : 'info'" size="small">
-                  {{ row.isActive ? '启用' : '停用' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="150" align="center" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openZoneEdit(row)">编辑</el-button>
-                <el-button
-                  link
-                  :type="row.isActive ? 'danger' : 'success'"
-                  :loading="busyId === row.id"
-                  @click="toggleZone(row)"
-                >{{ row.isActive ? '停用' : '启用' }}</el-button>
-              </template>
-            </el-table-column>
-
-            <template #empty>
-              <div class="wms-empty">该仓库下还没有库区</div>
+          <DataTable
+            :columns="zoneColumns"
+            :rows="zonePage.rows_"
+            empty-text="该仓库下还没有库区"
+          >
+            <template #actions="{ row }">
+              <el-button link type="primary" @click="zonePage.openEdit(row)">编辑</el-button>
+              <el-button
+                link
+                :type="row.isActive ? 'danger' : 'success'"
+                :loading="zonePage.busyId === row.id"
+                @click="zonePage.toggleActive(row)"
+              >{{ row.isActive ? '停用' : '启用' }}</el-button>
             </template>
-          </el-table>
+          </DataTable>
 
           <div class="wms-tip">
             库区类型决定系统行为：收货区是收货暂存位的来源，在途区是发货落点，两者缺失会直接导致对应环节不可用。
@@ -569,58 +550,33 @@ onMounted(loadAll);
         <!-- ── 货位 ────────────────────────────────── -->
         <el-tab-pane label="货位" name="location">
           <div class="wms-filter">
-            <el-select v-model="locationZoneFilter" placeholder="全部库区" clearable style="width: 240px">
+            <el-select v-model="locationPage.zoneFilter" placeholder="全部库区" clearable style="width: 240px">
               <el-option
-                v-for="zone in zones.filter((item) => physicalWarehouses.some((wh) => wh.id === item.warehouseId))"
-                :key="zone.id"
-                :label="zoneOptionLabel(zone)"
-                :value="zone.id"
+                v-for="option in locationZoneOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
               />
             </el-select>
-            <el-button type="primary" @click="openLocationCreate">新建货位</el-button>
-            <span class="wms-page__meta">共 {{ filteredLocations.length }} 个货位</span>
+            <el-button type="primary" @click="locationPage.openCreate()">新建货位</el-button>
+            <span class="wms-page__meta">共 {{ locationPage.filteredRows.length }} 个货位</span>
           </div>
 
-          <el-table :data="filteredLocations" class="wms-table" border>
-            <el-table-column prop="locationCode" label="编码" width="180" />
-            <el-table-column label="所属仓库" width="140">
-              <template #default="{ row }">{{ warehouseOfZone(row.zoneId) }}</template>
-            </el-table-column>
-            <el-table-column label="所属库区" width="150">
-              <template #default="{ row }">{{ zoneLabel(row.zoneId) }}</template>
-            </el-table-column>
-            <el-table-column label="容量上限" width="130" align="right">
-              <template #default="{ row }">
-                <span class="wms-num">{{ row.maxCapacity === 0 ? '不限' : row.maxCapacity.toFixed(4) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="混放" width="90" align="center">
-              <template #default="{ row }">{{ row.isMixAllowed ? '允许' : '禁止' }}</template>
-            </el-table-column>
-            <el-table-column prop="pickSequence" label="拣货顺序" width="110" align="center" />
-            <el-table-column label="状态" width="100" align="center">
-              <template #default="{ row }">
-                <el-tag :type="row.isActive ? 'success' : 'info'" size="small">
-                  {{ row.isActive ? '启用' : '停用' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="150" align="center" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openLocationEdit(row)">编辑</el-button>
-                <el-button
-                  link
-                  :type="row.isActive ? 'danger' : 'success'"
-                  :loading="busyId === row.id"
-                  @click="toggleLocation(row)"
-                >{{ row.isActive ? '停用' : '启用' }}</el-button>
-              </template>
-            </el-table-column>
-
-            <template #empty>
-              <div class="wms-empty">该库区下还没有货位</div>
+          <DataTable
+            :columns="locationColumns"
+            :rows="locationPage.filteredRows"
+            empty-text="该库区下还没有货位"
+          >
+            <template #actions="{ row }">
+              <el-button link type="primary" @click="locationPage.openEdit(row)">编辑</el-button>
+              <el-button
+                link
+                :type="row.isActive ? 'danger' : 'success'"
+                :loading="locationPage.busyId === row.id"
+                @click="locationPage.toggleActive(row)"
+              >{{ row.isActive ? '停用' : '启用' }}</el-button>
             </template>
-          </el-table>
+          </DataTable>
 
           <div class="wms-tip">
             拣货顺序越小越先拣（0 表示未设置）。收货暂存位取收货区里拣货顺序最小的那个货位。
@@ -629,191 +585,40 @@ onMounted(loadAll);
       </el-tabs>
     </div>
 
-    <!-- 仓库表单 -->
-    <el-dialog
-      v-model="warehouseDialog"
-      :title="isEditWarehouse ? '编辑仓库' : '新建仓库'"
-      width="480px"
-    >
-      <el-form label-width="88px">
-        <el-form-item label="仓库编码" :required="!isEditWarehouse">
-          <el-input v-model="warehouseForm.warehouseCode" :disabled="isEditWarehouse" placeholder="如 WH-02，最多 16 字" />
-        </el-form-item>
-        <div v-for="msg in warehouseErrors.warehouseCode ?? warehouseErrors.WarehouseCode ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
+    <FormDialog
+      v-model="warehousePage.dialogVisible"
+      :title="warehousePage.dialogTitle"
+      :fields="warehouseFields"
+      :form="warehousePage.form"
+      :errors="warehousePage.fieldErrors"
+      :submitting="warehousePage.submitting"
+      :is-edit="warehousePage.isEdit"
+      :width="'480px'"
+      :label-width="'88px'"
+      tip="这里创建的始终是实体仓。在途仓不参与货位管理、报表必须排除，勾错会让总库存把在途算两遍，所以不开放此选项。"
+      @submit="warehousePage.submit()"
+    />
 
-        <el-form-item label="仓库名称">
-          <el-input v-model="warehouseForm.warehouseName" placeholder="如 二号成品仓，最多 64 字" />
-        </el-form-item>
-        <div v-for="msg in warehouseErrors.warehouseName ?? warehouseErrors.WarehouseName ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
+    <FormDialog
+      v-model="zonePage.dialogVisible"
+      :title="zonePage.dialogTitle"
+      :fields="zoneFields"
+      :form="zonePage.form"
+      :errors="zonePage.fieldErrors"
+      :submitting="zonePage.submitting"
+      :is-edit="zonePage.isEdit"
+      @submit="zonePage.submit()"
+    />
 
-        <div class="wms-tip wms-tip--form">
-          这里创建的始终是实体仓。在途仓不参与货位管理、报表必须排除，
-          勾错会让总库存把在途算两遍，所以不开放此选项。
-        </div>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="warehouseDialog = false">取消</el-button>
-        <el-button type="primary" :loading="warehouseSubmitting" @click="submitWarehouse">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 库区表单 -->
-    <el-dialog v-model="zoneDialog" :title="isEditZone ? '编辑库区' : '新建库区'" width="520px">
-      <el-form label-width="96px">
-        <el-form-item label="库区编码" :required="!isEditZone">
-          <el-input v-model="zoneForm.zoneCode" :disabled="isEditZone" placeholder="如 Z-A，最多 16 字" />
-        </el-form-item>
-        <div v-for="msg in zoneErrors.zoneCode ?? zoneErrors.ZoneCode ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
-
-        <el-form-item label="库区名称">
-          <el-input v-model="zoneForm.zoneName" placeholder="如 A 区存储，最多 64 字" />
-        </el-form-item>
-        <div v-for="msg in zoneErrors.zoneName ?? zoneErrors.ZoneName ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
-
-        <el-form-item label="所属仓库" :required="!isEditZone">
-          <el-select v-model="zoneForm.warehouseId" :disabled="isEditZone" style="width: 260px">
-            <el-option
-              v-for="wh in physicalWarehouses"
-              :key="wh.id"
-              :label="`${wh.warehouseCode} ${wh.warehouseName}`"
-              :value="wh.id"
-            />
-          </el-select>
-        </el-form-item>
-        <div v-if="isEditZone" class="wms-tip wms-tip--form">
-          所属仓库不可改：改归属等于把已有货位和库存搬到另一座仓，属于移库业务而不是主数据维护。
-        </div>
-
-        <el-form-item label="库区类型">
-          <el-select v-model="zoneForm.zoneType" style="width: 260px">
-            <el-option v-for="type in ZONE_TYPES" :key="type.value" :label="type.label" :value="type.value" />
-          </el-select>
-        </el-form-item>
-        <div class="wms-tip wms-tip--form">{{ currentZoneHint }}</div>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="zoneDialog = false">取消</el-button>
-        <el-button type="primary" :loading="zoneSubmitting" @click="submitZone">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 货位表单 -->
-    <el-dialog v-model="locationDialog" :title="isEditLocation ? '编辑货位' : '新建货位'" width="520px">
-      <el-form label-width="96px">
-        <el-form-item label="货位编码" :required="!isEditLocation">
-          <el-input v-model="locationForm.locationCode" :disabled="isEditLocation" placeholder="如 A-01-01-01，最多 32 字" />
-        </el-form-item>
-        <div v-for="msg in locationErrors.locationCode ?? locationErrors.LocationCode ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
-
-        <el-form-item label="所属仓库">
-          <el-select
-            v-model="locationForm.warehouseId"
-            :disabled="isEditLocation"
-            style="width: 260px"
-            @change="onLocationWarehouseChange"
-          >
-            <el-option
-              v-for="wh in physicalWarehouses"
-              :key="wh.id"
-              :label="`${wh.warehouseCode} ${wh.warehouseName}`"
-              :value="wh.id"
-            />
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="所属库区" :required="!isEditLocation">
-          <el-select
-            v-model="locationForm.zoneId"
-            :disabled="isEditLocation"
-            placeholder="先选仓库，再选库区"
-            style="width: 260px"
-          >
-            <el-option
-              v-for="zone in zonesOfWarehouse"
-              :key="zone.id"
-              :label="`${zone.zoneCode} ${zone.zoneName}`"
-              :value="zone.id"
-            />
-          </el-select>
-        </el-form-item>
-        <div v-for="msg in locationErrors.zoneId ?? locationErrors.ZoneId ?? []" :key="msg" class="wms-field-error">
-          {{ msg }}
-        </div>
-        <div v-if="isEditLocation" class="wms-tip wms-tip--form">
-          编码与所属库区不可改：换库区等于把库存搬到另一个位置，应该走移库业务而不是改主数据。
-        </div>
-
-        <el-form-item label="容量上限">
-          <el-input-number v-model="locationForm.maxCapacity" :min="0" :precision="4" :step="1" />
-          <span class="wms-inline-tip">0 表示不限</span>
-        </el-form-item>
-
-        <el-form-item label="允许混放">
-          <el-switch v-model="locationForm.isMixAllowed" />
-          <span class="wms-inline-tip">关闭后该货位只能放同一物料同一批次</span>
-        </el-form-item>
-
-        <el-form-item label="拣货顺序">
-          <el-input-number v-model="locationForm.pickSequence" :min="0" :step="1" />
-          <span class="wms-inline-tip">越小越先拣；收货暂存位取收货区里最小者</span>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <el-button @click="locationDialog = false">取消</el-button>
-        <el-button type="primary" :loading="locationSubmitting" @click="submitLocation">保存</el-button>
-      </template>
-    </el-dialog>
+    <FormDialog
+      v-model="locationPage.dialogVisible"
+      :title="locationPage.dialogTitle"
+      :fields="locationFields"
+      :form="locationPage.form"
+      :errors="locationPage.fieldErrors"
+      :submitting="locationPage.submitting"
+      :is-edit="locationPage.isEdit"
+      @submit="locationPage.submit()"
+    />
   </div>
 </template>
-
-<style scoped>
-.wms-page__meta {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
-.wms-filter__right {
-  margin-left: auto;
-}
-
-.wms-tip {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-  margin-top: var(--wms-space-2);
-}
-
-.wms-tip--form {
-  padding-left: 96px;
-  margin-bottom: var(--wms-space-2);
-}
-
-.wms-inline-tip {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-  margin-left: var(--wms-space-2);
-}
-
-.wms-field-error {
-  color: var(--wms-danger);
-  font-size: 12px;
-  padding-left: 96px;
-}
-
-.wms-empty {
-  color: var(--wms-text-muted);
-  padding: var(--wms-space-6) 0;
-}
-</style>

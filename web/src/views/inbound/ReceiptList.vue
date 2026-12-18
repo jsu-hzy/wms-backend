@@ -9,9 +9,13 @@ import {
   RECEIPT_STATUS_TAG,
   type ReceiptOrderDto
 } from '@/api/inbound';
-import { listMaterials, listPartners, listWarehouses, type MaterialListItem, type PartnerDto } from '@/api/masterData';
+import { materialApi, partnerApi, warehouseApi } from '@/api/masterData';
+import type { MaterialListItem, PartnerDto } from '@/api/types';
 import { extractFieldErrors, extractMessage } from '@/api/http';
 import { useCatalogStore } from '@/stores/catalog';
+import DataTable from '@/components/DataTable.vue';
+import type { Column } from '@/core/table';
+import { formatQty } from '@/core/format';
 
 const catalog = useCatalogStore();
 
@@ -53,6 +57,28 @@ const form = reactive({
 
 const physicalWarehouses = computed(() => warehouses.value.filter((w) => !w.isVirtual));
 
+const columns: Column<ReceiptOrderDto>[] = [
+  { key: 'no', label: '收货单号', prop: 'receiptNo', width: 200 },
+  { key: 'warehouse', label: '仓库', width: 110, align: 'center', text: (row) => catalog.warehouseLabel(row.warehouseId) },
+  { key: 'supplier', label: '供应商', width: 100, align: 'center', text: (row) => String(row.supplierId ?? '—') },
+  { key: 'total', label: '应收合计', width: 140, align: 'right', num: (row) => formatQty(row.totalExpectedQty) },
+  { key: 'lines', label: '明细行', width: 90, align: 'center', text: (row) => String(row.lines.length) },
+  {
+    key: 'status',
+    label: '状态',
+    width: 110,
+    align: 'center',
+    tag: (row) => ({ text: RECEIPT_STATUS_LABEL[row.status] ?? String(row.status), type: RECEIPT_STATUS_TAG[row.status] ?? 'info' })
+  },
+  {
+    key: 'arrival',
+    label: '到货时间',
+    width: 190,
+    text: (row) => row.actualArrivalAt?.replace('T', ' ').slice(0, 19) ?? '—'
+  },
+  { key: 'actions', label: '操作', width: 100, align: 'center', fixed: 'right', slot: 'actions' }
+];
+
 /** 采购收货必须带供应商：没有供应商，短装与拒收都找不到人追责 */
 const supplierRequired = computed(() => form.sourceType === 1);
 
@@ -71,9 +97,9 @@ async function load(): Promise<void> {
 async function loadLookups(): Promise<void> {
   try {
     const [materialList, partnerList, warehouseList] = await Promise.all([
-      listMaterials(),
-      listPartners(1),
-      listWarehouses()
+      materialApi.list(),
+      partnerApi.list({ partnerType: 1 }),
+      warehouseApi.list()
     ]);
     materials.value = materialList;
     partners.value = partnerList;
@@ -192,42 +218,16 @@ onMounted(async () => {
         <el-button @click="reset">重置</el-button>
       </div>
 
-      <el-table v-loading="loading" :data="rows" class="wms-table" border>
-        <el-table-column prop="receiptNo" label="收货单号" width="200" />
-        <el-table-column label="仓库" width="110" align="center">
-          <template #default="{ row }">{{ catalog.warehouseLabel(row.warehouseId) }}</template>
-        </el-table-column>
-        <el-table-column prop="supplierId" label="供应商" width="100" align="center">
-          <template #default="{ row }">{{ row.supplierId ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="应收合计" width="140" align="right">
-          <template #default="{ row }">
-            <span class="wms-num">{{ row.totalExpectedQty.toFixed(4) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="明细行" width="90" align="center">
-          <template #default="{ row }">{{ row.lines.length }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="110" align="center">
-          <template #default="{ row }">
-            <el-tag :type="RECEIPT_STATUS_TAG[row.status] ?? 'info'" size="small">
-              {{ RECEIPT_STATUS_LABEL[row.status] ?? row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="到货时间" width="190">
-          <template #default="{ row }">{{ row.actualArrivalAt?.replace('T', ' ').slice(0, 19) ?? '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right" align="center">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row)">打开</el-button>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <div class="wms-empty">还没有收货单，点右上角「新建收货单」开始</div>
+      <DataTable
+        :columns="columns"
+        :rows="rows"
+        :loading="loading"
+        empty-text="还没有收货单，点右上角「新建收货单」开始"
+      >
+        <template #actions="{ row }">
+          <el-button link type="primary" @click="openDetail(row)">打开</el-button>
         </template>
-      </el-table>
+      </DataTable>
     </div>
 
     <el-dialog v-model="createVisible" title="新建收货单" width="720px">
@@ -309,7 +309,7 @@ onMounted(async () => {
           </div>
         </el-form-item>
 
-        <div class="wms-tip">建单只登记应收数量；点收时才真正写入库存，拒收的数量不会进库存</div>
+        <div class="wms-form-tip">建单只登记应收数量；点收时才真正写入库存，拒收的数量不会进库存</div>
       </el-form>
 
       <template #footer>
@@ -321,17 +321,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.wms-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--wms-space-3);
-}
-
-.wms-page__meta {
-  color: var(--wms-text-muted);
-  font-size: 12px;
-}
-
+/* 明细行编辑器只属于这张单据，留在页面里；通用样式已上收到 tokens.css */
 .wms-lines-editor {
   width: 100%;
 }
@@ -349,14 +339,9 @@ onMounted(async () => {
   text-align: center;
 }
 
-.wms-tip {
+.wms-form-tip {
   color: var(--wms-text-muted);
   font-size: 12px;
   padding-left: 106px;
-}
-
-.wms-empty {
-  color: var(--wms-text-muted);
-  padding: var(--wms-space-6) 0;
 }
 </style>
