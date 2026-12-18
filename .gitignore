@@ -20,3 +20,5 @@ logs/
 *.log
 # 工具脚本的 stderr 重定向文件（*.log 匹配不到 .log.err，曾误提交）
 *.log.err
+# 编辑器工作区文件（含本机路径，不入库）
+*.code-workspace
